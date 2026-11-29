@@ -431,7 +431,7 @@ jobs:
 
               static final String HOST = "foxysoxy-tech.github.io";
               static final String SITE = "https://" + HOST + "/";
-              static final String FALLBACK_PAGE = "BraveTube3.23.html";
+              static final String FALLBACK_PAGE = "BraveTube3.25.html";
               static final String API_LIST = "https://api.github.com/repos/foxysoxy-tech/foxysoxy-tech.github.io/contents/";
               static final String ACTION_TOGGLE = "com.foxysoxy.bravetube.TOGGLE";
               static final String ACTION_AUDIO = "com.foxysoxy.bravetube.AUDIO";
@@ -1371,6 +1371,56 @@ jobs:
               static volatile String streamUa = "";
 
               /** Video mit Ton in einer Datei (ohne Werbung), für den eigenen Player der Seite. */
+              /** Testweg: HLS-Angebot (alle Sprachen/Qualitäten) über den iOS-Zugang, nur zum Anzeigen. */
+              static org.json.JSONObject hlsInfo(String videoId) {
+                  org.json.JSONObject h = new org.json.JSONObject();
+                  try {
+                      if (videoId == null || !videoId.matches("^[A-Za-z0-9_-]{11}$")) { h.put("error", "Ungültiges Video"); return h; }
+                      String[] c = CLIENTS[1];
+                      String raw = post(videoId, c);
+                      JSONObject sd = new JSONObject(raw).optJSONObject("streamingData");
+                      String m = sd == null ? "" : sd.optString("hlsManifestUrl", "");
+                      if (m.isEmpty()) { h.put("error", "iOS-Zugang liefert kein HLS (" + status(raw) + ")"); return h; }
+                      HttpURLConnection u = (HttpURLConnection) new URL(m).openConnection();
+                      u.setConnectTimeout(12000);
+                      u.setReadTimeout(15000);
+                      u.setRequestProperty("User-Agent", c[3]);
+                      int code = u.getResponseCode();
+                      if (code >= 400) { h.put("error", "HLS-Liste HTTP " + code); return h; }
+                      String txt = YtFetcher.readAll(u.getInputStream());
+                      JSONArray au = new JSONArray();
+                      java.util.HashSet<String> seen = new java.util.HashSet<>();
+                      java.util.TreeSet<Integer> res = new java.util.TreeSet<>();
+                      for (String line : txt.split("\n")) {
+                          if (line.startsWith("#EXT-X-MEDIA:") && line.contains("TYPE=AUDIO")) {
+                              java.util.regex.Matcher ml = java.util.regex.Pattern.compile("LANGUAGE=\"([^\"]*)\"").matcher(line);
+                              java.util.regex.Matcher mn = java.util.regex.Pattern.compile("NAME=\"([^\"]*)\"").matcher(line);
+                              String l = ml.find() ? ml.group(1) : "";
+                              String n = mn.find() ? mn.group(1) : "";
+                              if (seen.add(l + "|" + n)) {
+                                  JSONObject a = new JSONObject();
+                                  a.put("l", l);
+                                  a.put("n", n);
+                                  a.put("d", line.contains("DEFAULT=YES"));
+                                  au.put(a);
+                              }
+                          } else if (line.startsWith("#EXT-X-STREAM-INF:")) {
+                              java.util.regex.Matcher mr = java.util.regex.Pattern.compile("RESOLUTION=\\d+x(\\d+)").matcher(line);
+                              if (mr.find()) res.add(Integer.parseInt(mr.group(1)));
+                          }
+                      }
+                      JSONArray ra = new JSONArray();
+                      for (Integer r : res) ra.put(r);
+                      h.put("ok", true);
+                      h.put("audio", au);
+                      h.put("res", ra);
+                      h.put("bytes", txt.length());
+                  } catch (Exception e) {
+                      try { h.put("error", String.valueOf(e.getMessage())); } catch (Exception ignored) { }
+                  }
+                  return h;
+              }
+
               static org.json.JSONObject streamJson(String videoId) {
                   org.json.JSONObject out = new org.json.JSONObject();
                   try {
@@ -2929,6 +2979,7 @@ jobs:
                           case "home": url = "https://www.youtube.com/"; break;
                           case "more": return fetchMore(arg, cookie);
                           case "stream": return NativeAudio.streamJson(arg);
+                          case "hls": return NativeAudio.hlsInfo(arg);
                           case "proxy": { JSONObject po = new JSONObject(); po.put("ok", true); po.put("last", StreamProxy.last); po.put("n", StreamProxy.count); return po; }
                           case "range": return rangeFetch(arg);
                           case "clients": return ClientProbe.run(arg);
