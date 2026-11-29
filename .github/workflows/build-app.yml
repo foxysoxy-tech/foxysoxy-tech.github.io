@@ -431,7 +431,7 @@ jobs:
 
               static final String HOST = "foxysoxy-tech.github.io";
               static final String SITE = "https://" + HOST + "/";
-              static final String FALLBACK_PAGE = "BraveTube3.22.html";
+              static final String FALLBACK_PAGE = "BraveTube3.23.html";
               static final String API_LIST = "https://api.github.com/repos/foxysoxy-tech/foxysoxy-tech.github.io/contents/";
               static final String ACTION_TOGGLE = "com.foxysoxy.bravetube.TOGGLE";
               static final String ACTION_AUDIO = "com.foxysoxy.bravetube.AUDIO";
@@ -2427,28 +2427,57 @@ jobs:
               private static volatile ServerSocket server;
               private static int serial = 0;
 
+              private static volatile ServerSocket lanServer;
+
+              private static ServerSocket startServer(final boolean lan) throws IOException {
+                  final ServerSocket ss = lan ? new ServerSocket(0, 50) : new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
+                  Thread t = new Thread(() -> {
+                      while (true) {
+                          try {
+                              final Socket s = ss.accept();
+                              Thread w = new Thread(() -> handle(s));
+                              w.setDaemon(true);
+                              w.start();
+                          } catch (IOException e) {
+                              break;
+                          }
+                      }
+                  }, lan ? "bt-lan-proxy" : "bt-local-proxy");
+                  t.setDaemon(true);
+                  t.start();
+                  return ss;
+              }
+
               static synchronized String register(String url, String ua) {
                   try {
-                      if (server == null) {
-                          server = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
-                          Thread t = new Thread(() -> {
-                              while (true) {
-                                  try {
-                                      final Socket s = server.accept();
-                                      Thread w = new Thread(() -> handle(s));
-                                      w.setDaemon(true);
-                                      w.start();
-                                  } catch (IOException e) {
-                                      break;
-                                  }
-                              }
-                          }, "bt-local-proxy");
-                          t.setDaemon(true);
-                          t.start();
-                      }
+                      if (server == null) server = startServer(false);
                       String token = "v" + (++serial);
                       ENTRIES.put(token, new String[]{url, ua});
                       return "http://127.0.0.1:" + server.getLocalPort() + "/" + token + ".mp4";
+                  } catch (Exception e) {
+                      return null;
+                  }
+              }
+
+              /** Adresse im WLAN (für den Fernseher): gleiche Daten, aber vom Handy-WLAN aus erreichbar. */
+              static synchronized String registerLan(String url, String ua) {
+                  try {
+                      String ip = null;
+                      java.util.Enumeration<java.net.NetworkInterface> en = java.net.NetworkInterface.getNetworkInterfaces();
+                      while (en != null && en.hasMoreElements() && ip == null) {
+                          java.net.NetworkInterface ni = en.nextElement();
+                          if (!ni.isUp() || ni.isLoopback()) continue;
+                          java.util.Enumeration<InetAddress> ad = ni.getInetAddresses();
+                          while (ad.hasMoreElements()) {
+                              InetAddress a = ad.nextElement();
+                              if (a instanceof java.net.Inet4Address && a.isSiteLocalAddress()) { ip = a.getHostAddress(); break; }
+                          }
+                      }
+                      if (ip == null) return null;
+                      if (lanServer == null) lanServer = startServer(true);
+                      String token = "v" + (++serial);
+                      ENTRIES.put(token, new String[]{url, ua});
+                      return "http://" + ip + ":" + lanServer.getLocalPort() + "/" + token + ".mp4";
                   } catch (Exception e) {
                       return null;
                   }
@@ -2555,6 +2584,7 @@ jobs:
                       h.append("Content-Type: ").append(mime).append("\r\n");
                       h.append("Content-Length: ").append(len).append("\r\n");
                       h.append("Accept-Ranges: bytes\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\n");
+                      h.append("transferMode.dlna.org: Streaming\r\ncontentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n");
                       h.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\r\n\r\n");
                       out.write(h.toString().getBytes("ISO-8859-1"));
                       out.flush();
@@ -2706,6 +2736,8 @@ jobs:
                       if (d == null) { out.put("error", "Fernseher unbekannt – bitte neu suchen"); return out; }
                       JSONObject st = NativeAudio.streamJson(a.optString("id"));
                       String url = st.optString("url", "");
+            String lanUrl = url.isEmpty() ? null : LocalProxy.registerLan(url, NativeAudio.streamUa);
+            if (lanUrl != null) url = lanUrl;
                       if (url.isEmpty()) { out.put("error", "Für dieses Video gibt es keine Adresse, die der Fernseher abspielen kann (" + st.optString("error", "kein Bild+Ton in einer Datei") + ")"); return out; }
                       String title = a.optString("title", "BraveTube");
                       String didl = "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" "
