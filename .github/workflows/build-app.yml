@@ -3747,13 +3747,14 @@ jobs:
 
       - name: APK bauen
         env:
-          BT_BUILD: ${{ github.run_number + 200 }}
           BT_KEYSTORE: ${{ github.workspace }}/app-signing/bravetube.jks
         run: |
+          export BT_BUILD=$(( ${{ github.run_number }} + 200 ))
+          echo "BT_BUILD=$BT_BUILD"
           cd android
           gradle --no-daemon --console=plain assembleRelease
           cp app/build/outputs/apk/release/app-release.apk ../BraveTube.apk
-          echo "${{ github.run_number + 200 }}" > ../BraveTube-Build.txt
+          echo "$BT_BUILD" > ../BraveTube-Build.txt
           ls -la ../BraveTube.apk
 
       - name: APK zusätzlich auf der Seite ablegen
