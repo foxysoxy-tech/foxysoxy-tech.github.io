@@ -2228,6 +2228,16 @@ jobs:
                               last = tag + " -> geschlossen bei " + pos + " (" + blocks + " Blöcke)";
                           }
                       };
+                      if (start > 0) {
+                          // Bereich ab Mitte/Ende: echte Teilantwort 206 mit Content-Range (der 200er-Trick scheiterte bei fetch und beim Springen)
+                          Map<String, String> h2 = new HashMap<>();
+                          h2.put("Content-Length", String.valueOf(len));
+                          h2.put("Content-Range", "bytes " + start + "-" + realEnd + "/" + total);
+                          h2.put("Accept-Ranges", "bytes");
+                          h2.put("Access-Control-Allow-Origin", "*");
+                          h2.put("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges");
+                          return new WebResourceResponse(mime, null, 206, "Partial Content", h2, in);
+                      }
                       return new WebResourceResponse(mime, null, 200, "OK", h, new SkipPrefix(start, in));
                   } catch (Exception e) {
                       last = tag + " -> Fehler " + e.getClass().getSimpleName() + " " + e.getMessage();
@@ -3747,13 +3757,14 @@ jobs:
 
       - name: APK bauen
         env:
-          BT_BUILD: ${{ github.run_number + 200 }}
           BT_KEYSTORE: ${{ github.workspace }}/app-signing/bravetube.jks
         run: |
+          export BT_BUILD=$(( ${{ github.run_number }} + 200 ))
+          echo "BT_BUILD=$BT_BUILD"
           cd android
           gradle --no-daemon --console=plain assembleRelease
           cp app/build/outputs/apk/release/app-release.apk ../BraveTube.apk
-          echo "${{ github.run_number + 200 }}" > ../BraveTube-Build.txt
+          echo "$BT_BUILD" > ../BraveTube-Build.txt
           ls -la ../BraveTube.apk
 
       - name: APK zusätzlich auf der Seite ablegen
