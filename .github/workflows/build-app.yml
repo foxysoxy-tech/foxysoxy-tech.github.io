@@ -431,7 +431,7 @@ jobs:
 
               static final String HOST = "foxysoxy-tech.github.io";
               static final String SITE = "https://" + HOST + "/";
-              static final String FALLBACK_PAGE = "BraveTube3.21.html";
+              static final String FALLBACK_PAGE = "BraveTube3.22.html";
               static final String API_LIST = "https://api.github.com/repos/foxysoxy-tech/foxysoxy-tech.github.io/contents/";
               static final String ACTION_TOGGLE = "com.foxysoxy.bravetube.TOGGLE";
               static final String ACTION_AUDIO = "com.foxysoxy.bravetube.AUDIO";
@@ -535,6 +535,7 @@ jobs:
                   s.setDomStorageEnabled(true);
                   s.setDatabaseEnabled(true);
                   s.setMediaPlaybackRequiresUserGesture(false);
+                s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
                   s.setUseWideViewPort(true);
                   s.setLoadWithOverviewMode(false);
                   // Die Seite darf nie als Ganzes gezoomt werden (sonst bleibt sie nach Zwei-Finger-Zoom riesig und abgeschnitten).
@@ -1391,7 +1392,7 @@ jobs:
                                   if (adOk || muxOk) {
                                       streamUa = c[3];
                                       out.put("ok", true);
-                                      if (url != null) out.put("url", url);
+                                      if (url != null) { out.put("url", url); String lu = LocalProxy.register(url, c[3]); if (lu != null) out.put("local", lu); }
                                       if (adOk) out.put("ad", ad);
                                       out.put("client", c[0] + (adOk ? "" : " (nur Bild+Ton in einer Datei)"));
                                       return out;
@@ -2390,6 +2391,213 @@ jobs:
                       last = tag + " -> Fehler " + e.getClass().getSimpleName() + " " + e.getMessage();
                       try { if (c != null) c.disconnect(); } catch (Exception ignored) { }
                       return null;
+                  }
+              }
+          }
+          BTEOF
+          mkdir -p "$(dirname 'android/app/src/main/java/com/foxysoxy/bravetube/LocalProxy.java')"
+          cat > 'android/app/src/main/java/com/foxysoxy/bravetube/LocalProxy.java' <<'BTEOF'
+          package com.foxysoxy.bravetube;
+
+          import java.io.IOException;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.net.HttpURLConnection;
+          import java.net.InetAddress;
+          import java.net.ServerSocket;
+          import java.net.Socket;
+          import java.net.URL;
+          import java.util.Locale;
+          import java.util.Map;
+          import java.util.concurrent.ConcurrentHashMap;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          /**
+           * Kleiner Server nur auf 127.0.0.1: Der Video-Player der Seite bekommt eine ganz normale http-Adresse
+           * (mit echten Range-Antworten 206), die Daten holt die App blockweise von googlevideo.com.
+           */
+          final class LocalProxy {
+              private LocalProxy() {}
+
+              private static final long CHUNK = 2L * 1024 * 1024;
+              private static final Pattern RANGE = Pattern.compile("bytes=(\\d*)-(\\d*)");
+              private static final Map<String, String[]> ENTRIES = new ConcurrentHashMap<>();
+              private static final Map<String, long[]> TOTALS = new ConcurrentHashMap<>();
+              private static volatile ServerSocket server;
+              private static int serial = 0;
+
+              static synchronized String register(String url, String ua) {
+                  try {
+                      if (server == null) {
+                          server = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
+                          Thread t = new Thread(() -> {
+                              while (true) {
+                                  try {
+                                      final Socket s = server.accept();
+                                      Thread w = new Thread(() -> handle(s));
+                                      w.setDaemon(true);
+                                      w.start();
+                                  } catch (IOException e) {
+                                      break;
+                                  }
+                              }
+                          }, "bt-local-proxy");
+                          t.setDaemon(true);
+                          t.start();
+                      }
+                      String token = "v" + (++serial);
+                      ENTRIES.put(token, new String[]{url, ua});
+                      return "http://127.0.0.1:" + server.getLocalPort() + "/" + token + ".mp4";
+                  } catch (Exception e) {
+                      return null;
+                  }
+              }
+
+              private static HttpURLConnection open(String url, String ua, long a, long b) throws IOException {
+                  HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                  c.setRequestMethod("GET");
+                  c.setConnectTimeout(12000);
+                  c.setReadTimeout(20000);
+                  c.setInstanceFollowRedirects(true);
+                  c.setRequestProperty("User-Agent", ua);
+                  c.setRequestProperty("Accept-Encoding", "identity");
+                  c.setRequestProperty("Range", "bytes=" + a + "-" + b);
+                  return c;
+              }
+
+              private static void simple(OutputStream out, String status, String extra) throws IOException {
+                  String h = "HTTP/1.1 " + status + "\r\nContent-Length: 0\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\n"
+                          + "Access-Control-Allow-Headers: range\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n" + extra + "\r\n";
+                  out.write(h.getBytes("ISO-8859-1"));
+                  out.flush();
+              }
+
+              private static void handle(Socket s) {
+                  String tag = "lokal";
+                  try {
+                      s.setSoTimeout(30000);
+                      InputStream in = s.getInputStream();
+                      OutputStream out = s.getOutputStream();
+                      StringBuilder sb = new StringBuilder();
+                      int prev = 0, n;
+                      while ((n = in.read()) >= 0) {
+                          sb.append((char) n);
+                          if (sb.length() > 16384) break;
+                          if (sb.length() >= 4 && sb.substring(sb.length() - 4).equals("\r\n\r\n")) break;
+                      }
+                      String[] lines = sb.toString().split("\r\n");
+                      if (lines.length == 0) { s.close(); return; }
+                      String[] rl = lines[0].split(" ");
+                      String method = rl.length > 0 ? rl[0] : "";
+                      String path = rl.length > 1 ? rl[1] : "";
+                      String range = null;
+                      for (String l : lines) {
+                          if (l.toLowerCase(Locale.ROOT).startsWith("range:")) range = l.substring(6).trim();
+                      }
+                      if ("OPTIONS".equals(method)) { simple(out, "204 No Content", ""); s.close(); return; }
+                      String token = path.startsWith("/") ? path.substring(1) : path;
+                      int dot = token.indexOf('.');
+                      if (dot > 0) token = token.substring(0, dot);
+                      String[] ent = ENTRIES.get(token);
+                      if (ent == null) { simple(out, "404 Not Found", ""); s.close(); return; }
+                      final String url = ent[0], ua = ent[1];
+                      long start = 0, end = -1;
+                      boolean suffix = false;
+                      if (range != null) {
+                          Matcher m = RANGE.matcher(range);
+                          if (m.find()) {
+                              suffix = m.group(1).isEmpty();
+                              try { if (!m.group(1).isEmpty()) start = Long.parseLong(m.group(1)); } catch (Exception ignored) { }
+                              try { if (!m.group(2).isEmpty()) end = Long.parseLong(m.group(2)); } catch (Exception ignored) { }
+                          }
+                      }
+                      tag = "lokal " + method + " " + (range == null ? "ohne Range" : range);
+                      long[] tt = TOTALS.get(token);
+                      HttpURLConnection c = null;
+                      long total;
+                      String mime = "video/mp4";
+                      long firstFrom = suffix ? 0 : start;
+                      long firstTo = suffix ? 0 : (end >= 0 ? Math.min(end, start + CHUNK - 1) : start + CHUNK - 1);
+                      c = open(url, ua, firstFrom, firstTo);
+                      int code = c.getResponseCode();
+                      String cr = c.getHeaderField("Content-Range");
+                      total = -1;
+                      if (code == 206 && cr != null) {
+                          int sl = cr.lastIndexOf('/');
+                          if (sl > 0) { try { total = Long.parseLong(cr.substring(sl + 1).trim()); } catch (Exception ignored) { } }
+                      }
+                      if (total <= 0) {
+                          StreamProxy.last = tag + " -> Upstream HTTP " + code + " ohne Gesamtgröße";
+                          c.disconnect();
+                          simple(out, "502 Bad Gateway", "");
+                          s.close();
+                          return;
+                      }
+                      String ct = c.getContentType();
+                      if (ct != null) { int semi = ct.indexOf(';'); mime = (semi > 0 ? ct.substring(0, semi) : ct).trim(); }
+                      if (suffix) {
+                          long cnt = Math.max(0, end);
+                          start = Math.max(0, total - cnt);
+                          c.disconnect();
+                          c = null;
+                      }
+                      long realEnd = end >= 0 && !suffix ? Math.min(end, total - 1) : total - 1;
+                      if (start > realEnd) { if (c != null) c.disconnect(); simple(out, "416 Range Not Satisfiable", "Content-Range: bytes */" + total + "\r\n"); s.close(); return; }
+                      long len = realEnd - start + 1;
+                      StringBuilder h = new StringBuilder();
+                      if (range != null) {
+                          h.append("HTTP/1.1 206 Partial Content\r\n");
+                          h.append("Content-Range: bytes ").append(start).append('-').append(realEnd).append('/').append(total).append("\r\n");
+                      } else {
+                          h.append("HTTP/1.1 200 OK\r\n");
+                      }
+                      h.append("Content-Type: ").append(mime).append("\r\n");
+                      h.append("Content-Length: ").append(len).append("\r\n");
+                      h.append("Accept-Ranges: bytes\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\n");
+                      h.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\r\n\r\n");
+                      out.write(h.toString().getBytes("ISO-8859-1"));
+                      out.flush();
+                      StreamProxy.last = tag + " -> " + start + "-" + realEnd + "/" + total;
+                      if ("HEAD".equals(method)) { if (c != null) c.disconnect(); s.close(); return; }
+                      long pos = start;
+                      byte[] buf = new byte[32768];
+                      while (pos <= realEnd) {
+                          long to = Math.min(realEnd, pos + CHUNK - 1);
+                          HttpURLConnection cc = c;
+                          c = null;
+                          IOException err = null;
+                          for (int tries = 0; tries < 3 && cc == null; tries++) {
+                              try {
+                                  HttpURLConnection nc = open(url, ua, pos, to);
+                                  if (nc.getResponseCode() != 206) { int cd = nc.getResponseCode(); nc.disconnect(); throw new IOException("HTTP " + cd); }
+                                  cc = nc;
+                              } catch (IOException e) {
+                                  err = e;
+                                  try { Thread.sleep(300); } catch (InterruptedException ignored) { }
+                              }
+                          }
+                          if (cc == null) { StreamProxy.last = tag + " -> Block ab " + pos + " fehlgeschlagen: " + (err == null ? "?" : err.getMessage()); break; }
+                          InputStream up = cc.getInputStream();
+                          try {
+                              while (pos <= to) {
+                                  int r = up.read(buf, 0, (int) Math.min(buf.length, to - pos + 1));
+                                  if (r < 0) break;
+                                  out.write(buf, 0, r);
+                                  pos += r;
+                              }
+                          } finally {
+                              try { up.close(); } catch (Exception ignored) { }
+                              cc.disconnect();
+                          }
+                          if (pos <= to) break; // Upstream hat zu früh geendet
+                      }
+                      out.flush();
+                      StreamProxy.last = tag + " -> fertig bei " + pos + " von " + (realEnd + 1);
+                  } catch (Exception e) {
+                      StreamProxy.last = tag + " -> Ende: " + e.getClass().getSimpleName() + " " + e.getMessage();
+                  } finally {
+                      try { s.close(); } catch (Exception ignored) { }
                   }
               }
           }
