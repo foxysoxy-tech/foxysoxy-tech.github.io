@@ -98,12 +98,15 @@ jobs:
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
               <uses-permission android:name="android.permission.WAKE_LOCK" />
               <uses-permission android:name="android.permission.VIBRATE" />
+              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+              <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
               <uses-feature android:name="android.software.picture_in_picture" android:required="false" />
 
               <application
                   android:label="@string/app_name"
                   android:icon="@mipmap/ic_launcher"
                   android:allowBackup="true"
+                  android:usesCleartextTraffic="true"
                   android:supportsRtl="true"
                   android:theme="@android:style/Theme.Material.NoActionBar">
 
@@ -428,7 +431,7 @@ jobs:
 
               static final String HOST = "foxysoxy-tech.github.io";
               static final String SITE = "https://" + HOST + "/";
-              static final String FALLBACK_PAGE = "BraveTube2.8.html";
+              static final String FALLBACK_PAGE = "BraveTube3.21.html";
               static final String API_LIST = "https://api.github.com/repos/foxysoxy-tech/foxysoxy-tech.github.io/contents/";
               static final String ACTION_TOGGLE = "com.foxysoxy.bravetube.TOGGLE";
               static final String ACTION_AUDIO = "com.foxysoxy.bravetube.AUDIO";
@@ -1431,6 +1434,9 @@ jobs:
                   JSONObject bestV = null, bestA = null;
                   int bestH = -1;
                   JSONArray opts = new JSONArray();
+                  java.util.LinkedHashMap<String, JSONObject> trk = new java.util.LinkedHashMap<>();
+                  java.util.HashMap<String, Long> trkRate = new java.util.HashMap<>();
+                  JSONObject defA = null; long defRate = -1;
                   long bestRate = -1;
                   for (int i = 0; i < ad.length(); i++) {
                       JSONObject f = ad.optJSONObject(i);
@@ -1449,12 +1455,37 @@ jobs:
                       } else if (mime.startsWith("audio/mp4") && mime.contains("mp4a")) {
                           long rate = f.optInt("itag", 0) == 140 ? Long.MAX_VALUE : f.optLong("bitrate", 0);
                           if (rate > bestRate) { bestRate = rate; bestA = f; }
+                          JSONObject at = f.optJSONObject("audioTrack");
+                          if (at != null) {
+                              String tid = at.optString("id", "");
+                              if (!tid.isEmpty()) {
+                                  Long pr = trkRate.get(tid);
+                                  if (pr == null || rate > pr) {
+                                      trkRate.put(tid, rate);
+                                      JSONObject tj = new JSONObject();
+                                      tj.put("id", tid);
+                                      String nm = at.optString("displayName", "");
+                                      tj.put("name", nm);
+                                      tj.put("lang", tid.contains(".") ? tid.substring(0, tid.indexOf('.')) : tid);
+                                      tj.put("def", at.optBoolean("audioIsDefault", false));
+                                      tj.put("auto", nm.toLowerCase().contains("auto") || tid.endsWith(".10"));
+                                      tj.put("f", fmt(f));
+                                      trk.put(tid, tj);
+                                  }
+                                  if (at.optBoolean("audioIsDefault", false) && rate > defRate) { defRate = rate; defA = f; }
+                              }
+                          }
                       }
                   }
                   if (bestV == null || bestA == null) return null;
                   JSONObject r = new JSONObject();
                   r.put("v", fmt(bestV));
-                  r.put("a", fmt(bestA));
+                  r.put("a", fmt(defA != null ? defA : bestA));
+                  if (trk.size() > 0) {
+                      JSONArray au = new JSONArray();
+                      for (JSONObject t : trk.values()) au.put(t);
+                      r.put("auds", au);
+                  }
                   r.put("h", bestH);
                   r.put("opts", opts);
                   return r;
@@ -2125,13 +2156,13 @@ jobs:
                       if (type == null) type = "video/mp4";
                       int semi = type.indexOf(';');
                       String mime = semi > 0 ? type.substring(0, semi).trim() : type;
-                      final boolean partial = range != null;
+                      // Der WebView behandelt den Strom als ganze Datei und wendet "Range" selbst an (überspringt den Anfang selbst).
+                      // Darum: Antwort 200 mit Gesamtgröße, davor "start" unsichtbare Bytes, die der WebView mit skip() überspringt.
                       Map<String, String> h = new HashMap<>();
-                      h.put("Content-Length", String.valueOf(len));
-                      if (partial) h.put("Content-Range", "bytes " + start + "-" + realEnd + "/" + total);
+                      h.put("Content-Length", String.valueOf(total));
                       h.put("Accept-Ranges", "bytes");
                       h.put("Access-Control-Allow-Origin", "*");
-                      last = tag + " -> " + (partial ? 206 : 200) + " " + start + "-" + realEnd + "/" + total + " Länge " + len;
+                      last = tag + " -> Blöcke " + start + "-" + realEnd + "/" + total + " Länge " + len;
                       final String fUrl = url, fUa = ua;
                       final long fStart = start;
                       final HttpURLConnection firstConn = c;
@@ -2197,12 +2228,44 @@ jobs:
                               last = tag + " -> geschlossen bei " + pos + " (" + blocks + " Blöcke)";
                           }
                       };
-                      return new WebResourceResponse(mime, null, partial ? 206 : 200, partial ? "Partial Content" : "OK", h, in);
+                      return new WebResourceResponse(mime, null, 200, "OK", h, new SkipPrefix(start, in));
                   } catch (Exception e) {
                       last = tag + " -> Fehler " + e.getClass().getSimpleName() + " " + e.getMessage();
                       try { if (c != null) c.disconnect(); } catch (Exception ignored) { }
                       return null;
                   }
+              }
+
+              /** Strom, der vorne "n" unsichtbare Bytes hat (skip() ist sofort fertig), danach die echten Daten. */
+              private static final class SkipPrefix extends InputStream {
+                  private long prefix;
+                  private final InputStream in;
+                  SkipPrefix(long prefix, InputStream in) { this.prefix = prefix; this.in = in; }
+                  @Override public int read() throws IOException {
+                      if (prefix > 0) { prefix--; return 0; }
+                      return in.read();
+                  }
+                  @Override public int read(byte[] b, int off, int n) throws IOException {
+                      if (n <= 0) return 0;
+                      if (prefix > 0) {
+                          int k = (int) Math.min((long) n, prefix);
+                          java.util.Arrays.fill(b, off, off + k, (byte) 0);
+                          prefix -= k;
+                          return k;
+                      }
+                      return in.read(b, off, n);
+                  }
+                  @Override public long skip(long n) throws IOException {
+                      if (n <= 0) return 0;
+                      if (prefix > 0) {
+                          long k = Math.min(n, prefix);
+                          prefix -= k;
+                          return k;
+                      }
+                      return in.skip(n);
+                  }
+                  @Override public int available() throws IOException { return prefix > 0 ? (int) Math.min(prefix, 65536) : in.available(); }
+                  @Override public void close() throws IOException { in.close(); }
               }
 
               private static HttpURLConnection open(String url, String ua, long a, long b) throws IOException {
@@ -2321,6 +2384,217 @@ jobs:
               }
           }
           BTEOF
+          mkdir -p "$(dirname 'android/app/src/main/java/com/foxysoxy/bravetube/TvCast.java')"
+          cat > 'android/app/src/main/java/com/foxysoxy/bravetube/TvCast.java' <<'BTEOF'
+          package com.foxysoxy.bravetube;
+
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          import java.io.ByteArrayOutputStream;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.net.DatagramPacket;
+          import java.net.DatagramSocket;
+          import java.net.HttpURLConnection;
+          import java.net.InetAddress;
+          import java.net.URL;
+          import java.nio.charset.StandardCharsets;
+          import java.util.LinkedHashMap;
+          import java.util.Map;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          /** Fernseher im WLAN finden (SSDP) und per DLNA/UPnP (AVTransport) abspielen und steuern. */
+          final class TvCast {
+              private TvCast() { }
+
+              static final class Dev { String id, name, model, ctl; }
+
+              static final Map<String, Dev> DEVS = new LinkedHashMap<>();
+              private static Object lock;
+
+              private static void multicastOn() {
+                  try {
+                      Class<?> at = Class.forName("android.app.ActivityThread");
+                      Object app = at.getMethod("currentApplication").invoke(null);
+                      Object wm = ((android.content.Context) app).getApplicationContext().getSystemService("wifi");
+                      lock = wm.getClass().getMethod("createMulticastLock", String.class).invoke(wm, "bravetube-ssdp");
+                      lock.getClass().getMethod("setReferenceCounted", boolean.class).invoke(lock, false);
+                      lock.getClass().getMethod("acquire").invoke(lock);
+                  } catch (Throwable ignored) { lock = null; }
+              }
+
+              private static void multicastOff() {
+                  try { if (lock != null) lock.getClass().getMethod("release").invoke(lock); } catch (Throwable ignored) { }
+                  lock = null;
+              }
+
+              static JSONObject list() {
+                  JSONObject out = new JSONObject();
+                  try {
+                      Map<String, String> found = new LinkedHashMap<>();
+                      multicastOn();
+                      try (DatagramSocket s = new DatagramSocket()) {
+                          s.setSoTimeout(700);
+                          String q = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n"
+                                  + "ST: urn:schemas-upnp-org:service:AVTransport:1\r\n\r\n";
+                          byte[] qb = q.getBytes(StandardCharsets.US_ASCII);
+                          InetAddress g = InetAddress.getByName("239.255.255.250");
+                          long end = System.currentTimeMillis() + 5000;
+                          int sent = 0;
+                          while (System.currentTimeMillis() < end) {
+                              if (sent < 3) { s.send(new DatagramPacket(qb, qb.length, g, 1900)); sent++; }
+                              try {
+                                  byte[] buf = new byte[2048];
+                                  DatagramPacket p = new DatagramPacket(buf, buf.length);
+                                  s.receive(p);
+                                  String t = new String(p.getData(), 0, p.getLength(), StandardCharsets.UTF_8);
+                                  Matcher m = Pattern.compile("(?im)^location:\\s*(\\S+)").matcher(t);
+                                  if (m.find()) found.put(m.group(1), "");
+                              } catch (java.net.SocketTimeoutException ignored) { }
+                          }
+                      } finally { multicastOff(); }
+                      JSONArray arr = new JSONArray();
+                      DEVS.clear();
+                      for (String loc : found.keySet()) {
+                          try {
+                              String x = http("GET", loc, null, null, 4000);
+                              Matcher st = Pattern.compile("(?s)<service>.*?AVTransport.*?<controlURL>(.*?)</controlURL>.*?</service>").matcher(x);
+                              if (!st.find()) continue;
+                              Dev d = new Dev();
+                              d.id = loc;
+                              d.name = tag(x, "friendlyName");
+                              d.model = tag(x, "modelName");
+                              d.ctl = new URL(new URL(loc), st.group(1).trim()).toString();
+                              if (d.name.isEmpty()) d.name = d.model.isEmpty() ? "Gerät" : d.model;
+                              DEVS.put(d.id, d);
+                              arr.put(new JSONObject().put("id", d.id).put("name", d.name).put("model", d.model));
+                          } catch (Exception ignored) { }
+                      }
+                      out.put("ok", true);
+                      out.put("devices", arr);
+                  } catch (Exception e) {
+                      try { out.put("error", String.valueOf(e.getMessage())); } catch (Exception ignored) { }
+                  }
+                  return out;
+              }
+
+              static JSONObject play(String arg) {
+                  JSONObject out = new JSONObject();
+                  try {
+                      JSONObject a = new JSONObject(arg);
+                      Dev d = DEVS.get(a.optString("dev"));
+                      if (d == null) { out.put("error", "Fernseher unbekannt – bitte neu suchen"); return out; }
+                      JSONObject st = NativeAudio.streamJson(a.optString("id"));
+                      String url = st.optString("url", "");
+                      if (url.isEmpty()) { out.put("error", "Für dieses Video gibt es keine Adresse, die der Fernseher abspielen kann (" + st.optString("error", "kein Bild+Ton in einer Datei") + ")"); return out; }
+                      String title = a.optString("title", "BraveTube");
+                      String didl = "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" "
+                              + "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\"><item id=\"0\" parentID=\"0\" restricted=\"1\"><dc:title>" + esc(title)
+                              + "</dc:title><upnp:class>object.item.videoItem</upnp:class><res protocolInfo=\"http-get:*:video/mp4:*\">" + esc(url)
+                              + "</res></item></DIDL-Lite>";
+                      soap(d, "Stop", "");
+                      String r = soap(d, "SetAVTransportURI", "<CurrentURI>" + esc(url) + "</CurrentURI><CurrentURIMetaData>" + esc(didl) + "</CurrentURIMetaData>");
+                      if (r == null) { out.put("error", "Der Fernseher hat die Adresse abgelehnt"); return out; }
+                      soap(d, "Play", "<Speed>1</Speed>");
+                      int t = a.optInt("t", 0);
+                      if (t > 3) {
+                          try { Thread.sleep(2500); } catch (InterruptedException ignored) { }
+                          soap(d, "Seek", "<Unit>REL_TIME</Unit><Target>" + hms(t) + "</Target>");
+                      }
+                      out.put("ok", true);
+                      out.put("q", st.optString("client", "?"));
+                  } catch (Exception e) {
+                      try { out.put("error", String.valueOf(e.getMessage())); } catch (Exception ignored) { }
+                  }
+                  return out;
+              }
+
+              static JSONObject ctl(String arg) {
+                  JSONObject out = new JSONObject();
+                  try {
+                      JSONObject a = new JSONObject(arg);
+                      Dev d = DEVS.get(a.optString("dev"));
+                      if (d == null) { out.put("error", "Fernseher unbekannt"); return out; }
+                      String cmd = a.optString("cmd");
+                      int pos = position(d);
+                      switch (cmd) {
+                          case "play": soap(d, "Play", "<Speed>1</Speed>"); break;
+                          case "pause": soap(d, "Pause", ""); break;
+                          case "stop": soap(d, "Stop", ""); break;
+                          case "seek": {
+                              int t = Math.max(0, pos + a.optInt("arg", 0));
+                              soap(d, "Seek", "<Unit>REL_TIME</Unit><Target>" + hms(t) + "</Target>");
+                              break;
+                          }
+                          default: out.put("error", "Unbekannter Befehl"); return out;
+                      }
+                      out.put("ok", true);
+                      out.put("pos", pos);
+                  } catch (Exception e) {
+                      try { out.put("error", String.valueOf(e.getMessage())); } catch (Exception ignored) { }
+                  }
+                  return out;
+              }
+
+              private static int position(Dev d) {
+                  try {
+                      String r = soap(d, "GetPositionInfo", "");
+                      if (r == null) return 0;
+                      String t = tag(r, "RelTime");
+                      String[] p = t.split(":");
+                      if (p.length == 3) return Integer.parseInt(p[0]) * 3600 + Integer.parseInt(p[1]) * 60 + (int) Double.parseDouble(p[2]);
+                  } catch (Exception ignored) { }
+                  return 0;
+              }
+
+              private static String soap(Dev d, String action, String args) {
+                  String svc = "urn:schemas-upnp-org:service:AVTransport:1";
+                  String body = "<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" "
+                          + "s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:" + action + " xmlns:u=\"" + svc + "\"><InstanceID>0</InstanceID>"
+                          + args + "</u:" + action + "></s:Body></s:Envelope>";
+                  try {
+                      return http("POST", d.ctl, body, "\"" + svc + "#" + action + "\"", 8000);
+                  } catch (Exception e) {
+                      return null;
+                  }
+              }
+
+              private static String http(String method, String url, String body, String soapAction, int ms) throws Exception {
+                  HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                  c.setConnectTimeout(ms);
+                  c.setReadTimeout(ms);
+                  c.setRequestMethod(method);
+                  if (body != null) {
+                      c.setDoOutput(true);
+                      c.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"");
+                      if (soapAction != null) c.setRequestProperty("SOAPACTION", soapAction);
+                      try (OutputStream o = c.getOutputStream()) { o.write(body.getBytes(StandardCharsets.UTF_8)); }
+                  }
+                  int code = c.getResponseCode();
+                  InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+                  ByteArrayOutputStream b = new ByteArrayOutputStream();
+                  if (in != null) { byte[] buf = new byte[4096]; int n; while ((n = in.read(buf)) > 0) b.write(buf, 0, n); in.close(); }
+                  c.disconnect();
+                  if (code >= 400) throw new Exception("HTTP " + code);
+                  return new String(b.toByteArray(), StandardCharsets.UTF_8);
+              }
+
+              private static String tag(String x, String t) {
+                  Matcher m = Pattern.compile("(?s)<" + t + ">(.*?)</" + t + ">").matcher(x);
+                  return m.find() ? m.group(1).trim() : "";
+              }
+
+              private static String esc(String s) {
+                  return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+              }
+
+              private static String hms(int t) {
+                  return String.format(java.util.Locale.US, "%02d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60);
+              }
+          }
+          BTEOF
           mkdir -p "$(dirname 'android/app/src/main/java/com/foxysoxy/bravetube/YtFetcher.java')"
           cat > 'android/app/src/main/java/com/foxysoxy/bravetube/YtFetcher.java' <<'BTEOF'
           package com.foxysoxy.bravetube;
@@ -2416,6 +2690,9 @@ jobs:
                           case "report": return reportWatch(arg, cookie);
                           case "unhist": return removeFromHistory(arg, cookie);
                           case "pladd": return addToPlaylist(arg, cookie);
+                          case "castlist": return TvCast.list();
+                          case "castplay": return TvCast.play(arg);
+                          case "castctl": return TvCast.ctl(arg);
                           case "caps": return capsList(arg, cookie);
                           case "capget": return capsGet(arg);
                           case "history": url = "https://www.youtube.com/feed/history"; break;
