@@ -431,7 +431,7 @@ jobs:
 
               static final String HOST = "foxysoxy-tech.github.io";
               static final String SITE = "https://" + HOST + "/";
-              static final String FALLBACK_PAGE = "BraveTube3.26.html";
+              static final String FALLBACK_PAGE = "BraveTube3.27.html";
               static final String API_LIST = "https://api.github.com/repos/foxysoxy-tech/foxysoxy-tech.github.io/contents/";
               static final String ACTION_TOGGLE = "com.foxysoxy.bravetube.TOGGLE";
               static final String ACTION_AUDIO = "com.foxysoxy.bravetube.AUDIO";
@@ -474,6 +474,7 @@ jobs:
                   root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                   setContentView(root);
                   setupWeb();
+                  PoToken.ctx = getApplicationContext();
 
                   if (Build.VERSION.SDK_INT >= 33
                           && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
@@ -1595,8 +1596,11 @@ jobs:
                   return r;
               }
 
-              static String post(String videoId, String[] c) throws Exception {
+              static String post(String videoId, String[] c) throws Exception { return post(videoId, c, null); }
+
+              static String post(String videoId, String[] c, String vd) throws Exception {
                   JSONObject client = new JSONObject(c[4]);
+                  if (vd != null && !vd.isEmpty()) client.put("visitorData", vd);
                   client.put("clientName", c[0]);
                   client.put("clientVersion", c[1]);
                   client.put("hl", "de");
@@ -2445,6 +2449,130 @@ jobs:
               }
           }
           BTEOF
+          mkdir -p "$(dirname 'android/app/src/main/java/com/foxysoxy/bravetube/PoToken.java')"
+          cat > 'android/app/src/main/java/com/foxysoxy/bravetube/PoToken.java' <<'BTEOF'
+          package com.foxysoxy.bravetube;
+
+          import android.content.Context;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+
+          import java.util.concurrent.ConcurrentHashMap;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.TimeUnit;
+
+          /** Erzeugt YouTube-PO-Token in einem unsichtbaren WebView (BotGuard läuft dort wie im echten Player). */
+          final class PoToken {
+              static volatile Context ctx;
+              private static WebView wv;
+              private static final ConcurrentHashMap<String, Object[]> cache = new ConcurrentHashMap<>();
+              private static volatile CountDownLatch latch;
+              private static volatile String resOk, resVal;
+
+              static final class Bridge {
+                  @JavascriptInterface
+                  public void result(String kind, String val) {
+                      resOk = kind;
+                      resVal = val;
+                      CountDownLatch l = latch;
+                      if (l != null) l.countDown();
+                  }
+              }
+
+              static synchronized String mint(String ident) throws Exception {
+                  Object[] c = cache.get(ident);
+                  if (c != null && System.currentTimeMillis() < (Long) c[1]) return (String) c[0];
+                  if (ctx == null) throw new Exception("kein Kontext");
+                  latch = new CountDownLatch(1);
+                  resOk = null;
+                  resVal = null;
+                  final String id = ident;
+                  new Handler(Looper.getMainLooper()).post(new Runnable() {
+                      @Override
+                      public void run() {
+                          try {
+                              if (wv == null) {
+                                  wv = new WebView(ctx);
+                                  WebSettings s = wv.getSettings();
+                                  s.setJavaScriptEnabled(true);
+                                  s.setDomStorageEnabled(true);
+                                  wv.addJavascriptInterface(new Bridge(), "PT");
+                                  wv.loadDataWithBaseURL("https://www.youtube.com/", Assets.read(ctx, "potoken.html"), "text/html", "UTF-8", null);
+                              }
+                              wv.evaluateJavascript("getToken(" + org.json.JSONObject.quote(id) + ")", null);
+                          } catch (Exception e) {
+                              resOk = "err";
+                              resVal = String.valueOf(e.getMessage());
+                              latch.countDown();
+                          }
+                      }
+                  });
+                  if (!latch.await(45, TimeUnit.SECONDS)) throw new Exception("Zeitüberschreitung (45 s)");
+                  if (!"ok".equals(resOk)) throw new Exception(String.valueOf(resVal));
+                  cache.put(ident, new Object[]{resVal, System.currentTimeMillis() + 20 * 60 * 1000L});
+                  return resVal;
+              }
+          }
+          BTEOF
+          mkdir -p "$(dirname 'android/app/src/main/assets/potoken.html')"
+          cat > 'android/app/src/main/assets/potoken.html' <<'BTEOF'
+          <!doctype html><html><head><meta charset="utf-8"></head><body><script>
+          var KEY='AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw',REQ='O43z0dpjhgX20SCx4KAo';
+          function b64u(s){s=String(s).replace(/-/g,'+').replace(/_/g,'/').replace(/\./g,'=');while(s.length%4)s+='=';var b=atob(s),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}
+          function u8b64(u){var s='';for(var i=0;i<u.length;i++)s+=String.fromCharCode(u[i]);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_')}
+          async function jnn(ep,body){
+            var r=await fetch('https://www.youtube.com/api/jnn/v1/'+ep,{method:'POST',headers:{'content-type':'application/json+protobuf','x-goog-api-key':KEY,'x-user-agent':'grpc-web-javascript/0.1'},body:JSON.stringify(body)});
+            if(!r.ok)throw new Error(ep+' HTTP '+r.status);
+            return await r.json();
+          }
+          var step='start';
+          async function init(){
+            step='Create';
+            var raw=await jnn('Create',[REQ]);
+            var data;
+            if(raw.length>1&&typeof raw[1]==='string'){
+              var u=b64u(raw[1]),s='';for(var i=0;i<u.length;i++)s+=String.fromCharCode((u[i]+97)&255);
+              data=JSON.parse(s);
+            }else data=raw;
+            var script=Array.isArray(data[1])?data[1].find(function(x){return x&&typeof x==='string'}):null;
+            var program=data[4],gname=data[5];
+            if(!script||!program||!gname)throw new Error('Challenge unvollständig');
+            step='VM laden';
+            (new Function(script))();
+            var vm=globalThis[gname];
+            if(!vm||!vm.a)throw new Error('BotGuard-VM fehlt');
+            var fns=null;
+            await vm.a(program,function(snap,shut,pass,cam){fns={snap:snap}},true,undefined,function(){},[[],[]]);
+            if(!fns||!fns.snap)throw new Error('Snapshot-Funktion fehlt');
+            step='Snapshot';
+            var out=[];
+            var resp=await new Promise(function(res,rej){
+              var t=setTimeout(function(){rej(new Error('Snapshot Zeitüberschreitung'))},20000);
+              fns.snap(function(x){clearTimeout(t);res(x)},[undefined,undefined,out,undefined]);
+            });
+            step='GenerateIT';
+            var it=await jnn('GenerateIT',[REQ,resp]);
+            var tokBytes=b64u(it[0]);
+            step='Minter';
+            var getMinter=out[0];
+            if(typeof getMinter!=='function')throw new Error('Minter fehlt');
+            var minter=await getMinter(tokBytes);
+            if(typeof minter!=='function')throw new Error('Minter ungültig');
+            return {minter:minter,ttl:it[1]};
+          }
+          var ready=init();
+          async function getToken(ident){
+            try{
+              var st=await ready;
+              var r=await st.minter(new TextEncoder().encode(ident));
+              PT.result('ok',u8b64(r));
+            }catch(e){PT.result('err',step+': '+(e&&e.message||e))}
+          }
+          </script></body></html>
+          BTEOF
           mkdir -p "$(dirname 'android/app/src/main/java/com/foxysoxy/bravetube/LocalProxy.java')"
           cat > 'android/app/src/main/java/com/foxysoxy/bravetube/LocalProxy.java' <<'BTEOF'
           package com.foxysoxy.bravetube;
@@ -2985,6 +3113,7 @@ jobs:
                           case "clients": return ClientProbe.run(arg);
                           case "state": return videoState(arg, cookie);
                           case "webprobe": return webProbe(arg, cookie);
+                          case "potest": return potest(arg, cookie);
                           case "comments": return commentsPage(arg, cookie);
                           case "like": return doLike(arg, cookie);
                           case "subscribe": return doSubscribe(arg, cookie);
@@ -3316,6 +3445,59 @@ jobs:
                   } catch (Exception e) {
                       return error(e.getMessage() == null ? e.toString() : e.getMessage());
                   }
+              }
+
+              /** Test: PO-Token erzeugen und prüfen, ob getrennte Spuren damit weit hinten lesbar sind. */
+              static JSONObject potest(String videoId, String cookie) {
+                  try {
+                      if (videoId == null || !PLAYLIST_ID.matcher(videoId).matches()) return error("Ungültiges Video");
+                      loadConfig(cookie == null ? "" : cookie);
+                      String vd = visitorData;
+                      if (vd.isEmpty()) return error("keine visitorData");
+                      long t0 = System.currentTimeMillis();
+                      String tok;
+                      try { tok = PoToken.mint(vd); } catch (Exception e) { JSONObject o = new JSONObject(); o.put("ok", true); o.put("summary", "PO-Token: FEHLER bei " + e.getMessage()); return o; }
+                      long ms = System.currentTimeMillis() - t0;
+                      StringBuilder sb = new StringBuilder("PO-Token erzeugt (" + tok.length() + " Zeichen, " + ms + " ms). ");
+                      for (int k = 0; k < 2; k++) {
+                          String[] c = NativeAudio.CLIENTS[k];
+                          try {
+                              JSONObject o = new JSONObject(NativeAudio.post(videoId, c, vd));
+                              JSONObject sd = o.optJSONObject("streamingData");
+                              JSONArray ad = sd == null ? null : sd.optJSONArray("adaptiveFormats");
+                              String url = null;
+                              long len = 0;
+                              int n = ad == null ? 0 : ad.length();
+                              for (int i = 0; i < n; i++) {
+                                  JSONObject f = ad.optJSONObject(i);
+                                  if (f != null && !f.optString("url", "").isEmpty() && f.optString("mimeType", "").startsWith("video/mp4") && f.optLong("contentLength", 0) > 2000000) { url = f.optString("url", ""); len = f.optLong("contentLength", 0); break; }
+                              }
+                              sb.append(c[0]).append(": ").append(n).append(" Spuren");
+                              if (url == null) { sb.append(", keine Adresse; "); continue; }
+                              sb.append(", weit hinten ohne Token ").append(farCode(url, c[3], len)).append(", mit Token ").append(farCode(url + "&pot=" + tok, c[3], len)).append("; ");
+                          } catch (Exception e) { sb.append(c[0]).append(": ").append(e.getMessage()).append("; "); }
+                      }
+                      JSONObject out = new JSONObject();
+                      out.put("ok", true);
+                      out.put("summary", sb.toString());
+                      return out;
+                  } catch (Exception e) {
+                      return error(e.getMessage() == null ? e.toString() : e.getMessage());
+                  }
+              }
+
+              static String farCode(String url, String ua, long len) {
+                  try {
+                      long from = (long) (len * 0.6);
+                      HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
+                      h.setConnectTimeout(12000);
+                      h.setReadTimeout(15000);
+                      h.setRequestProperty("User-Agent", ua);
+                      h.setRequestProperty("Range", "bytes=" + from + "-" + (from + 4095));
+                      int code = h.getResponseCode();
+                      h.disconnect();
+                      return "HTTP " + code;
+                  } catch (Exception e) { return "Fehler " + e.getMessage(); }
               }
 
               static JSONObject videoState(String videoId, String cookie) {
