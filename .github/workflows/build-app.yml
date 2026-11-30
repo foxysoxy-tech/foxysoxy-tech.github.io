@@ -431,7 +431,7 @@ jobs:
 
               static final String HOST = "foxysoxy-tech.github.io";
               static final String SITE = "https://" + HOST + "/";
-              static final String FALLBACK_PAGE = "BraveTube3.25.html";
+              static final String FALLBACK_PAGE = "BraveTube3.26.html";
               static final String API_LIST = "https://api.github.com/repos/foxysoxy-tech/foxysoxy-tech.github.io/contents/";
               static final String ACTION_TOGGLE = "com.foxysoxy.bravetube.TOGGLE";
               static final String ACTION_AUDIO = "com.foxysoxy.bravetube.AUDIO";
@@ -2984,6 +2984,7 @@ jobs:
                           case "range": return rangeFetch(arg);
                           case "clients": return ClientProbe.run(arg);
                           case "state": return videoState(arg, cookie);
+                          case "webprobe": return webProbe(arg, cookie);
                           case "comments": return commentsPage(arg, cookie);
                           case "like": return doLike(arg, cookie);
                           case "subscribe": return doSubscribe(arg, cookie);
@@ -3248,6 +3249,72 @@ jobs:
                   } else if (o instanceof JSONArray) {
                       JSONArray a = (JSONArray) o;
                       for (int i = 0; i < a.length(); i++) findAll(a.opt(i), key, out, depth + 1);
+                  }
+              }
+
+              /** Test: angemeldeter Web-Zugang – was liefert YouTube an Formaten, und lässt sich weit hinten in einer Datei lesen? */
+              static JSONObject webProbe(String videoId, String cookie) {
+                  try {
+                      if (videoId == null || !PLAYLIST_ID.matcher(videoId).matches()) return error("Ungültiges Video");
+                      if (loggedOut(cookie)) return error("login");
+                      JSONObject b = baseBody();
+                      b.put("videoId", videoId);
+                      b.put("contentCheckOk", true);
+                      b.put("racyCheckOk", true);
+                      JSONObject o = new JSONObject(postRaw("player", b, cookie));
+                      JSONObject ps = o.optJSONObject("playabilityStatus");
+                      String st = ps == null ? "?" : (ps.optString("status", "?") + " " + ps.optString("reason", "")).trim();
+                      JSONObject sd = o.optJSONObject("streamingData");
+                      JSONObject out = new JSONObject();
+                      out.put("ok", true);
+                      if (sd == null) { out.put("summary", "Angemeldeter Web-Zugang: keine Streams (" + st + ")"); return out; }
+                      JSONArray ad = sd.optJSONArray("adaptiveFormats");
+                      JSONArray fm = sd.optJSONArray("formats");
+                      int total = ad == null ? 0 : ad.length(), withUrl = 0, cipher = 0;
+                      java.util.TreeSet<Integer> hs = new java.util.TreeSet<>();
+                      java.util.HashSet<String> langs = new java.util.HashSet<>();
+                      String testUrl = null;
+                      long testLen = 0;
+                      for (int i = 0; i < total; i++) {
+                          JSONObject f = ad.optJSONObject(i);
+                          if (f == null) continue;
+                          boolean u = !f.optString("url", "").isEmpty();
+                          if (u) withUrl++; else if (f.has("signatureCipher") || f.has("cipher")) cipher++;
+                          String mime = f.optString("mimeType", "");
+                          if (mime.startsWith("video/") && f.optInt("height", 0) > 0) hs.add(f.optInt("height", 0));
+                          JSONObject at = f.optJSONObject("audioTrack");
+                          if (at != null) langs.add(at.optString("displayName", at.optString("id", "?")));
+                          if (u && testUrl == null && mime.startsWith("video/mp4") && f.optLong("contentLength", 0) > 2000000) {
+                              testUrl = f.optString("url", "");
+                              testLen = f.optLong("contentLength", 0);
+                          }
+                      }
+                      int fmUrl = 0;
+                      if (fm != null) for (int i = 0; i < fm.length(); i++) { JSONObject f = fm.optJSONObject(i); if (f != null && !f.optString("url", "").isEmpty()) fmUrl++; }
+                      String far = "nicht getestet (keine Adresse ohne Entschlüsselung)";
+                      if (testUrl != null) {
+                          try {
+                              long from = (long) (testLen * 0.6);
+                              HttpURLConnection h = (HttpURLConnection) new URL(testUrl).openConnection();
+                              h.setConnectTimeout(12000);
+                              h.setReadTimeout(15000);
+                              h.setRequestProperty("User-Agent", UA);
+                              h.setRequestProperty("Range", "bytes=" + from + "-" + (from + 4095));
+                              far = "HTTP " + h.getResponseCode();
+                              h.disconnect();
+                          } catch (Exception e) { far = "Fehler " + e.getMessage(); }
+                      }
+                      StringBuilder sb = new StringBuilder("Angemeldeter Web-Zugang (" + st + "): ");
+                      sb.append(total).append(" getrennte Spuren, davon ").append(withUrl).append(" mit direkter Adresse, ").append(cipher).append(" verschlüsselt");
+                      sb.append("; Qualitäten: ").append(hs.isEmpty() ? "keine" : hs.toString());
+                      sb.append("; Tonspuren: ").append(langs.isEmpty() ? "keine Sprachliste" : langs.toString());
+                      sb.append("; fertige Dateien mit Adresse: ").append(fmUrl);
+                      sb.append("; HLS: ").append(sd.optString("hlsManifestUrl", "").isEmpty() ? "nein" : "ja");
+                      sb.append("; Lesetest weit hinten: ").append(far);
+                      out.put("summary", sb.toString());
+                      return out;
+                  } catch (Exception e) {
+                      return error(e.getMessage() == null ? e.toString() : e.getMessage());
                   }
               }
 
