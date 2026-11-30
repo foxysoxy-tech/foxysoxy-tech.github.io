@@ -3564,7 +3564,6 @@ jobs:
                                 .append(", Ton weit hinten ").append(farCode(fa.optString("url"), ua, fa.optLong("len")));
                           }
                       } catch (Exception e) { sb.append("Auswahl IOS Fehler: ").append(e.getMessage()); }
-                      } catch (Exception e) { sb.append("Auswahl IOS Fehler: ").append(e.getMessage()); }
                       try {
                           String raw = NativeAudio.post(videoId, NativeAudio.CLIENTS[1], vd);
                           JSONObject ad = NativeAudio.pickAdaptive(raw);
