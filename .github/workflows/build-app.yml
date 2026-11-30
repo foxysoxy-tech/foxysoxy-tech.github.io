@@ -1429,10 +1429,12 @@ jobs:
                       StringBuilder all = new StringBuilder();
                       org.json.JSONObject fb = null;
                       String fbUa = "";
-                      for (String[] c : CLIENTS) {
+                      String vd = YtFetcher.vd();
+                      for (int ck : new int[]{1, 0, 2, 3, 4, 5}) {
+                          String[] c = CLIENTS[ck];
                           String last;
                           try {
-                              String raw = post(videoId, c);
+                              String raw = post(videoId, c, vd);
                               String url = pickMuxed(raw);
                               JSONObject ad = pickAdaptive(raw);
                               if (url != null || ad != null) {
@@ -3299,6 +3301,11 @@ jobs:
               }
 
               // ---------- Video-Funktionen mit Konto: Status, Kommentare, Like, Abonnieren ----------
+              static String vd() {
+                  try { loadConfig(""); } catch (Exception e) { }
+                  return visitorData;
+              }
+
               static void loadConfig(String cookie) throws Exception {
                   if (!apiKey.isEmpty()) return;
                   HttpURLConnection c = (HttpURLConnection) new URL("https://www.youtube.com/").openConnection();
@@ -3497,6 +3504,19 @@ jobs:
                               sb.append(", weit hinten ohne Token ").append(farCode(url, c[3], len)).append(", mit Token ").append(farCode(url + "&pot=" + tok, c[3], len)).append("; ");
                           } catch (Exception e) { sb.append(c[0]).append(": ").append(e.getMessage()).append("; "); }
                       }
+                      try {
+                          String raw = NativeAudio.post(videoId, NativeAudio.CLIENTS[1], vd);
+                          JSONObject ad = NativeAudio.pickAdaptive(raw);
+                          sb.append("Auswahl IOS: ");
+                          if (ad == null) sb.append("keine nutzbaren getrennten Spuren");
+                          else {
+                              String ua = NativeAudio.CLIENTS[1][3];
+                              JSONObject fv = ad.getJSONObject("v"), fa = ad.getJSONObject("a");
+                              sb.append("bis ").append(ad.optInt("h")).append("p, ").append(ad.getJSONArray("opts").length()).append(" Video-Optionen, Tonspuren ").append(ad.has("auds") ? ad.getJSONArray("auds").length() : 0)
+                                .append(", Video weit hinten ").append(farCode(fv.optString("url"), ua, fv.optLong("len")))
+                                .append(", Ton weit hinten ").append(farCode(fa.optString("url"), ua, fa.optLong("len")));
+                          }
+                      } catch (Exception e) { sb.append("Auswahl IOS Fehler: ").append(e.getMessage()); }
                       JSONObject out = new JSONObject();
                       out.put("ok", true);
                       out.put("summary", sb.toString());
