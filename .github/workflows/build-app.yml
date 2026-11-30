@@ -2471,6 +2471,8 @@ jobs:
               private static final ConcurrentHashMap<String, Object[]> cache = new ConcurrentHashMap<>();
               private static volatile CountDownLatch latch;
               private static volatile String resOk, resVal;
+              private static volatile boolean loaded;
+              private static volatile String pending, lastLog = "";
 
               static final class Bridge {
                   @JavascriptInterface
@@ -2500,9 +2502,27 @@ jobs:
                                   s.setJavaScriptEnabled(true);
                                   s.setDomStorageEnabled(true);
                                   wv.addJavascriptInterface(new Bridge(), "PT");
+                                  wv.setWebChromeClient(new android.webkit.WebChromeClient() {
+                                      @Override
+                                      public boolean onConsoleMessage(android.webkit.ConsoleMessage m) {
+                                          lastLog = m.message();
+                                          return true;
+                                      }
+                                  });
+                                  wv.setWebViewClient(new android.webkit.WebViewClient() {
+                                      @Override
+                                      public void onPageFinished(WebView v, String url) {
+                                          loaded = true;
+                                          String q = pending;
+                                          if (q != null) v.evaluateJavascript("getToken(" + org.json.JSONObject.quote(q) + ")", null);
+                                      }
+                                  });
+                                  pending = id;
                                   wv.loadDataWithBaseURL("https://www.youtube.com/", Assets.read(ctx, "potoken.html"), "text/html", "UTF-8", null);
+                              } else {
+                                  pending = id;
+                                  if (loaded) wv.evaluateJavascript("getToken(" + org.json.JSONObject.quote(id) + ")", null);
                               }
-                              wv.evaluateJavascript("getToken(" + org.json.JSONObject.quote(id) + ")", null);
                           } catch (Exception e) {
                               resOk = "err";
                               resVal = String.valueOf(e.getMessage());
@@ -2510,7 +2530,7 @@ jobs:
                           }
                       }
                   });
-                  if (!latch.await(45, TimeUnit.SECONDS)) throw new Exception("Zeitüberschreitung (45 s)");
+                  if (!latch.await(45, TimeUnit.SECONDS)) throw new Exception("Zeitüberschreitung (45 s), Seite geladen: " + loaded + ", Konsole: " + lastLog);
                   if (!"ok".equals(resOk)) throw new Exception(String.valueOf(resVal));
                   cache.put(ident, new Object[]{resVal, System.currentTimeMillis() + 20 * 60 * 1000L});
                   return resVal;
@@ -2530,7 +2550,7 @@ jobs:
           }
           var step='start';
           async function init(){
-            step='Create';
+            step='Create';console.log('step Create');
             var raw=await jnn('Create',[REQ]);
             var data;
             if(raw.length>1&&typeof raw[1]==='string'){
@@ -2540,23 +2560,23 @@ jobs:
             var script=Array.isArray(data[1])?data[1].find(function(x){return x&&typeof x==='string'}):null;
             var program=data[4],gname=data[5];
             if(!script||!program||!gname)throw new Error('Challenge unvollständig');
-            step='VM laden';
+            step='VM laden';console.log('step VM laden');
             (new Function(script))();
             var vm=globalThis[gname];
             if(!vm||!vm.a)throw new Error('BotGuard-VM fehlt');
             var fns=null;
             await vm.a(program,function(snap,shut,pass,cam){fns={snap:snap}},true,undefined,function(){},[[],[]]);
             if(!fns||!fns.snap)throw new Error('Snapshot-Funktion fehlt');
-            step='Snapshot';
+            step='Snapshot';console.log('step Snapshot');
             var out=[];
             var resp=await new Promise(function(res,rej){
               var t=setTimeout(function(){rej(new Error('Snapshot Zeitüberschreitung'))},20000);
               fns.snap(function(x){clearTimeout(t);res(x)},[undefined,undefined,out,undefined]);
             });
-            step='GenerateIT';
+            step='GenerateIT';console.log('step GenerateIT');
             var it=await jnn('GenerateIT',[REQ,resp]);
             var tokBytes=b64u(it[0]);
-            step='Minter';
+            step='Minter';console.log('step Minter');
             var getMinter=out[0];
             if(typeof getMinter!=='function')throw new Error('Minter fehlt');
             var minter=await getMinter(tokBytes);
