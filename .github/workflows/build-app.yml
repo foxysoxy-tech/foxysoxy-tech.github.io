@@ -1600,7 +1600,9 @@ jobs:
 
               static String post(String videoId, String[] c) throws Exception { return post(videoId, c, null); }
 
-              static String post(String videoId, String[] c, String vd) throws Exception {
+              static String post(String videoId, String[] c, String vd) throws Exception { return post(videoId, c, vd, null); }
+
+              static String post(String videoId, String[] c, String vd, String playerPot) throws Exception {
                   JSONObject client = new JSONObject(c[4]);
                   if (vd != null && !vd.isEmpty()) client.put("visitorData", vd);
                   client.put("clientName", c[0]);
@@ -1614,6 +1616,7 @@ jobs:
                   body.put("videoId", videoId);
                   body.put("contentCheckOk", true);
                   body.put("racyCheckOk", true);
+                  if (playerPot != null && !playerPot.isEmpty()) body.put("serviceIntegrityDimensions", new JSONObject().put("poToken", playerPot));
                   HttpURLConnection h = (HttpURLConnection) new URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection();
                   h.setRequestMethod("POST");
                   h.setDoOutput(true);
@@ -3504,6 +3507,29 @@ jobs:
                               sb.append(", weit hinten ohne Token ").append(farCode(url, c[3], len)).append(", mit Token ").append(farCode(url + "&pot=" + tok, c[3], len)).append("; ");
                           } catch (Exception e) { sb.append(c[0]).append(": ").append(e.getMessage()).append("; "); }
                       }
+                      try {
+                          String tokV = PoToken.mint(videoId);
+                          sb.append("Matrix (Spieler-Token Video-ID): ");
+                          for (int k = 0; k < 2; k++) {
+                              String[] c = NativeAudio.CLIENTS[k];
+                              for (int m = 0; m < 3; m++) {
+                                  String playerPot = m == 0 ? null : tokV;
+                                  String streamPot = m == 2 ? tokV : tok;
+                                  JSONObject o = new JSONObject(NativeAudio.post(videoId, c, vd, playerPot));
+                                  JSONObject sd = o.optJSONObject("streamingData");
+                                  JSONArray ad = sd == null ? null : sd.optJSONArray("adaptiveFormats");
+                                  String url = null; long len = 0;
+                                  int n = ad == null ? 0 : ad.length();
+                                  for (int i = 0; i < n; i++) {
+                                      JSONObject f = ad.optJSONObject(i);
+                                      if (f != null && !f.optString("url", "").isEmpty() && f.optString("mimeType", "").startsWith("video/mp4") && f.optLong("contentLength", 0) > 2000000) { url = f.optString("url", ""); len = f.optLong("contentLength", 0); break; }
+                                  }
+                                  sb.append(c[0]).append(m == 0 ? " ohne/VisitorToken " : m == 1 ? " SpielerVideoID/VisitorToken " : " SpielerVideoID/VideoIDToken ");
+                                  if (url == null) sb.append("keine Adresse; ");
+                                  else sb.append(farCode(url + "&pot=" + streamPot, c[3], len)).append("; ");
+                              }
+                          }
+                      } catch (Exception e) { sb.append("Matrix Fehler: ").append(e.getMessage()).append("; "); }
                       try {
                           String raw = NativeAudio.post(videoId, NativeAudio.CLIENTS[1], vd);
                           JSONObject ad = NativeAudio.pickAdaptive(raw);
