@@ -22,6 +22,24 @@ timeout 90 adb logcat -d -v brief > alllog2.txt
 grep BTTEST alllog2.txt > bttest2.log
 cat alllog1.txt alllog2.txt > alllog.txt
 echo "Phase 2 fertig: $(wc -l < alllog2.txt) Zeilen"
+
+# ---- Phase 3: echtes YouTube (PO-Token und getrennte Spuren) ----
+echo "--- Netz des Laufers ---"
+for u in https://www.google.com/generate_204 https://www.youtube.com/ ; do
+  echo "Laufer $u -> $(curl -s -o /dev/null -m 20 -w '%{http_code}' "$u")"
+done
+timeout 30 adb shell am force-stop com.foxysoxy.bravetube
+sleep 3
+timeout 30 adb logcat -c
+timeout 30 adb shell am start -n com.foxysoxy.bravetube/.MainActivity --es potest p3ug4IRm_ic
+sleep 130
+timeout 90 adb logcat -d -v brief > alllog3.txt
+grep BTPOT alllog3.txt > btpot.log
+echo "Phase 3 fertig: $(wc -l < btpot.log) BTPOT-Zeilen"
+echo "=================== PO-TOKEN-TEST ==================="
+cat btpot.log
+echo "====================================================="
+
 kill $MON 2>/dev/null
 tail -n 25 host.log
 sudo dmesg 2>/dev/null | grep -i -E "oom|killed process|segfault" | tail -5

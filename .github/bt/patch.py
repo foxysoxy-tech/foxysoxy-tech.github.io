@@ -24,9 +24,38 @@ if 'isMuxedItag' not in s:
 if 'selfTest(' not in s:
     k='        web.loadUrl(last);\n'
     assert s.count(k)==1, 'Stelle 2 nicht gefunden'
-    s=s.replace(k,'        if (getIntent() != null && getIntent().getStringExtra("testurl") != null) NativeAudio.testUrl = getIntent().getStringExtra("testurl");\n        web.loadUrl(getIntent() != null && getIntent().getStringExtra("selftest") != null ? SITE + "BraveTube3.20.html" : last);\n'+'        if (getIntent() != null && getIntent().getStringExtra("selftest") != null) selfTest(getIntent().getStringExtra("selftest"));\n')
+    s=s.replace(k,'        if (getIntent() != null && getIntent().getStringExtra("testurl") != null) NativeAudio.testUrl = getIntent().getStringExtra("testurl");\n        web.loadUrl(getIntent() != null && getIntent().getStringExtra("selftest") != null ? SITE + "BraveTube3.20.html" : last);\n'+'        if (getIntent() != null && getIntent().getStringExtra("selftest") != null) selfTest(getIntent().getStringExtra("selftest"));\n'+'        if (getIntent() != null && getIntent().getStringExtra("potest") != null) poTestRun(getIntent().getStringExtra("potest"));\n')
     i=s.rstrip().rfind('}')
     s=s[:i]+'''
+    // Phase 3: echtes YouTube. Prueft, ob ein PO-Token erzeugt werden kann und ob die
+    // getrennten Spuren damit weit hinten lesbar sind. Laeuft ohne die Seite, rein nativ.
+    private void poTestRun(final String id) {
+        bg.execute(() -> {
+            android.util.Log.i("BTPOT", "start video=" + id);
+            for (String probe : new String[]{"https://www.google.com/generate_204", "https://www.youtube.com/", "https://www.youtube.com/youtubei/v1/player?key=x"}) {
+                try {
+                    java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(probe).openConnection();
+                    c.setConnectTimeout(12000); c.setReadTimeout(12000); c.setInstanceFollowRedirects(false);
+                    android.util.Log.i("BTPOT", "netz " + probe + " -> " + c.getResponseCode());
+                    c.disconnect();
+                } catch (Throwable t) { android.util.Log.i("BTPOT", "netz " + probe + " -> FEHLER " + t); }
+            }
+            try {
+                org.json.JSONObject s1 = NativeAudio.streamJson(id);
+                android.util.Log.i("BTPOT", "stream ohne Token: ok=" + s1.optBoolean("ok") + " client=" + s1.optString("client", "-")
+                        + " getrennteSpuren=" + s1.has("ad") + " eineDatei=" + s1.has("url") + " fehler=" + s1.optString("error", "-"));
+            } catch (Throwable t) { android.util.Log.i("BTPOT", "stream FEHLER " + t); }
+            try {
+                org.json.JSONObject r = YtFetcher.potest(id, "");
+                String sum = r.optString("summary", "");
+                if (sum.isEmpty()) sum = r.toString();
+                for (int i = 0; i < sum.length(); i += 600)
+                    android.util.Log.i("BTPOT", "potest[" + (i / 600) + "] " + sum.substring(i, Math.min(sum.length(), i + 600)));
+            } catch (Throwable t) { android.util.Log.i("BTPOT", "potest FEHLER " + t); }
+            android.util.Log.i("BTPOT", "fertig");
+        });
+    }
+
     private void jsLog(final String tag, final String js) {
         ui.post(() -> web.evaluateJavascript(js, r -> android.util.Log.i("BTTEST", tag + ": " + r)));
     }

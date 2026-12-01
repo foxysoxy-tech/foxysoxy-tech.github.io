@@ -1,3 +1,17 @@
+import os
+# PO-Token-Test (Phase 3) zuerst ausgeben, damit er auch bei Fehlern in Phase 1/2 sichtbar ist
+try:
+    po=open('btpot.log',encoding='utf-8',errors='replace').read().strip()
+except Exception as e:
+    po='keine btpot.log (%s)'%e
+print('=== PO-TOKEN-TEST (echtes YouTube) ===')
+print(po if po else '(leer)')
+print('=== Ende PO-Token-Test ===')
+try:
+    with open(os.environ.get('GITHUB_STEP_SUMMARY','/dev/null'),'a',encoding='utf-8') as f:
+        f.write('\n## PO-Token-Test (echtes YouTube)\n```\n'+(po if po else '(leer)')+'\n```\n')
+except Exception: pass
+
 import json,re,sys,os
 raw=open('bttest.log',encoding='utf-8',errors='replace').read()
 try: raw2=open('bttest2.log',encoding='utf-8',errors='replace').read()
