@@ -352,11 +352,8 @@ body.land #miniProg{display:none}
 
 /* ===== 3.10 ===== */
 #minBtn,#gearBtn,#fsBtn{transition:opacity .25s}
-/* ===== 3.28: Wiederholen in Stufen ===== */
-#loopBtn{position:relative}
-#loopBtn[data-lm="1"]::after,#loopBtn[data-lm="L"]::after{content:attr(data-lm);position:absolute;right:5px;top:4px;font-size:10px;font-weight:800;line-height:1.1;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.85)}
 body.own:not(.ctl) #minBtn,body.own:not(.ctl) #fsBtn{opacity:0;pointer-events:none}
-body.own:not(.ctl) #gearBtn{opacity:0;pointer-events:none}
+body.own:not(.ctl) #gearBtn{opacity:.8}
 body:not(.own) #gearBtn,body:not(.own) #fsBtn{display:none !important}
 #replayBtn{display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:7;padding:12px 22px;min-height:52px;border-radius:30px;background:var(--accent);color:#fff;font-size:16px;font-weight:700;align-items:center;gap:8px;border:0;box-shadow:0 4px 18px rgba(0,0,0,.5)}
 #replayBtn svg{width:24px;height:24px;fill:none;stroke:#fff;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
@@ -795,7 +792,7 @@ const io=new IntersectionObserver(es=>{if(es.some(e=>e.isIntersecting))loadMore(
 // ---------- YouTube-Player ----------
 (function(){const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';document.head.appendChild(s)})();
 let ytp=null;
-function onSt(d){if(d===0&&loopHit())return;ytPrev=ytSt;ytSt=d;ytAt=Date.now();updateMS();reportState();paintPP();repState(d);if(d===2||d===0)savePos(d===0);let nx=false;if(d===0){if(loopAll)nx=loopAllHit();if(!nx&&S.autoplay&&hasNext()){playNext();nx=true}}showReplay(d===0&&!nx)}
+function onSt(d){if(d===0&&loopHit())return;ytPrev=ytSt;ytSt=d;ytAt=Date.now();updateMS();reportState();paintPP();repState(d);if(d===2||d===0)savePos(d===0);const nx=d===0&&S.autoplay&&hasNext();if(nx)playNext();showReplay(d===0&&!nx)}
 window.onYouTubeIframeAPIReady=function(){
   ytp=new YT.Player('yt',{width:'100%',height:'100%',playerVars:{playsinline:1,rel:0,cc_load_policy:0,hl:'de'},
     events:{onReady:()=>{ytReady=true;if(!own.on)player=ytp;if(pending){ytp.loadVideoById(pending);pending=null}},
@@ -924,7 +921,6 @@ function play(v,queue){
 }
 function playNext(){const i=curQueue.findIndex(v=>cur&&v.id===cur.id);const n=curQueue[i+1];if(n)play(n,curQueue)}
 function closePlayer(){
-  loopAll=false;loopId=null;try{paintLoop()}catch(e){}
   savePos(false);subReset();hideWhy();zReset();showReplay(false);own.seq++;own.waiting=false;try{if(own.on)own.stopVideo();else if(ytReady)ytp.stopVideo()}catch(e){}cur=null;setTimeout(reportState,50);
   $('#playerWrap').classList.remove('on');$('#bar').classList.remove('on');markNow();document.body.classList.remove('playing');
   setMini(false);document.body.classList.remove('audio');ccOn=false;
@@ -1098,10 +1094,9 @@ function baStop(toVideo){
 }
 BA.addEventListener('ended',()=>{
   if(!ba.active)return;savePos(true);
-  const i=curQueue.findIndex(v=>cur&&v.id===cur.id);
-  const n=loopAll?loopAllNext():(S.autoplay?curQueue[i+1]:null);
+  const i=curQueue.findIndex(v=>cur&&v.id===cur.id),n=S.autoplay?curQueue[i+1]:null;
   if(!n){baStop(false);return}
-  ba.active=false;play(n,loopAll?qWith(n):curQueue);
+  ba.active=false;play(n,curQueue);
   baStart();
 });
 BA.addEventListener('play',updateMS);BA.addEventListener('pause',updateMS);
@@ -1406,13 +1401,7 @@ async function fetchTitle(id){
 
 // ---------- Listen anzeigen ----------
 function meta(v){return[v.channel,fmtViews(v.views),v.when].filter(Boolean).join(' · ')}
-function watchedPct(v){
-  if(!v||v.live)return 0;
-  if(v.pct>=2&&v.pct<=100)return Math.min(100,v.pct);
-  const p=+(pos&&pos[v.id])||0,d=+v.dur||0;        // eigene gespeicherte Stelle (Sekunden)
-  return (p>=10&&d>0)?Math.min(100,p/d*100):0;
-}
-function badge(v){const w=watchedPct(v);const pg=(w>=2&&!v.live)?'<span class="pgb"><i style="width:'+w.toFixed(1)+'%"></i></span>':'';return (v.live?'<span class="dur live">LIVE</span>':fmtDur(v.dur)?'<span class="dur">'+fmtDur(v.dur)+'</span>':'')+pg}
+function badge(v){const pg=(v.pct>=2&&v.pct<=100&&!v.live)?'<span class="pgb"><i style="width:'+Math.min(100,v.pct)+'%"></i></span>':'';return (v.live?'<span class="dur live">LIVE</span>':fmtDur(v.dur)?'<span class="dur">'+fmtDur(v.dur)+'</span>':'')+pg}
 function bigRow(v){
   if(chHidden(v))return '';
   return '<div class="it big'+(cur&&cur.id===v.id?' now':'')+'" data-id="'+esc(v.id)+'">'+
@@ -1528,7 +1517,7 @@ function onAppEvent(d){
   else if(d.event==='pause'){try{player.pauseVideo()}catch(e){}}
   else if(d.event==='playagain'){try{player.playVideo()}catch(e){}}
   else if(d.event==='resume'){try{if(typeof d.t==='number'&&d.t>=0)player.seekTo(d.t,true);if(d.play)player.playVideo();else player.pauseVideo()}catch(e){}}
-  else if(d.event==='ended'){if(loopAll){if(!loopAllHit()&&S.autoplay)playNext()}else if(S.autoplay)playNext()}
+  else if(d.event==='ended'){if(S.autoplay)playNext()}
   else if(d.event==='toast'&&d.msg){toast(d.msg,15000)}
 }
 function extReq(kind,arg,ms){return new Promise(res=>{const id=++extSeq;extWait[id]=r=>{noteLogin(kind,r);res(r)};window.postMessage({bt:'req',id,kind,arg},'*');setTimeout(()=>{if(extWait[id]){delete extWait[id];res({error:'timeout'})}},ms||25000)})}
@@ -2332,9 +2321,6 @@ BS.el.addEventListener('click',e=>{const b=e.target.closest('.it2');if(!b)return
 $('#moreBtn').onclick=()=>{
   if(!cur)return toast('Erst ein Video starten.');
   openBS('Mehr',[
-    {ico:'↺',label:'Von vorn abspielen',sub:'Startet das laufende Video am Anfang',fn:()=>replay()},
-    {ico:'⚙',label:'Video-Einstellungen',sub:'Qualität, Tonspur, Untertitel, Wiederholen',fn:()=>openVS()},
-    {ico:'🔁',label:'Wiederholen: '+(loopMode()==='all'?'ganze Liste':loopMode()==='one'?'dieses Video':'aus'),sub:'Weiterschalten: aus, dieses Video, ganze Liste',fn:()=>toggleLoop()},
     {ico:'💬',label:'Kommentare & Beschreibung',fn:()=>openSheet()},
     {ico:'🗨',label:'Live-Chat',fn:()=>openChat()},
     {ico:'▶',label:'Auf YouTube öffnen',sub:'Ton im Hintergrund, Verlauf direkt bei YouTube',fn:()=>$('#bgBtn').onclick()}
@@ -2372,23 +2358,14 @@ async function pickPlaylist(v){
   if(!pls.length)return toast('Du hast bei YouTube noch keine eigenen Wiedergabelisten.',4000);
   openBS('Zu einer Wiedergabeliste',pls.map(p=>({ico:'☰',label:p.title||p.id,sub:p.info||'',fn:()=>addTo(v,p.id,p.title||'Liste')})));
 }
-function openVidMenu(v,q){
-  const items=[];
-  if(watchedPct(v)>=2&&watchedPct(v)<96)items.push({ico:'↺',label:'Von vorn abspielen',sub:'Startet dieses Video am Anfang',fn:()=>{
-    delete pos[v.id];store.set('bt_pos',pos);
-    const w=Object.assign({},v);w.pct=0;
-    try{v.pct=0}catch(e){}                       // Balken am Vorschaubild verschwindet
-    const qq=(q&&q.length?q:[w]).map(x=>x&&x.id===w.id?w:x);
-    play(w,qq);
-    try{renderList()}catch(e){}
-  }});
-  items.push(
+function openVidMenu(v){
+  const items=[
     {ico:'🕒',label:'Später ansehen',sub:appMode?'Landet in deiner YouTube-Liste „Später ansehen“':'',fn:()=>addTo(v,'WL','Später ansehen')},
     {ico:isSaved(v.id)?'★':'☆',label:isSaved(v.id)?'Aus gespeicherten Videos entfernen':'Zu gespeicherten Videos',fn:()=>toggleSave(v)},
     {ico:'☰',label:'Zu einer Wiedergabeliste …',fn:()=>pickPlaylist(v)},
     {ico:'↗',label:'Teilen',fn:()=>{if(appMode)appCmd({cmd:'share',title:v.title||'',url:vidUrl(v)});else if(navigator.share)navigator.share({title:v.title||'',url:vidUrl(v)}).catch(()=>{});else navigator.clipboard.writeText(vidUrl(v)).then(()=>toast('Link kopiert.'))}},
     {ico:'🔗',label:'Link kopieren',fn:()=>{navigator.clipboard.writeText(vidUrl(v)).then(()=>toast('Link kopiert.'),()=>toast(vidUrl(v),6000))}}
-  );
+  ];
   if(v.channel)items.push({ico:'🚫',label:'Kanal nicht empfehlen',sub:v.channel+' · nur in BraveTube ausgeblendet',fn:()=>{hideCh.add(v.channel);store.set('bt_hidech',[...hideCh]);toast('„'+v.channel+'“ wird in BraveTube nicht mehr angezeigt.',3500);renderList()}});
   if(hideCh.size)items.push({ico:'↺',label:'Ausgeblendete Kanäle wieder anzeigen ('+hideCh.size+')',fn:()=>{hideCh.clear();store.set('bt_hidech',[]);toast('Alle Kanäle sind wieder sichtbar.');renderList()}});
   openBS(v.title||'Video',items);
@@ -2398,8 +2375,7 @@ document.addEventListener('click',e=>{
   e.stopPropagation();e.preventDefault();
   const it=m.closest('.it');if(!it)return;
   const v=findVideo(it.dataset.id)||{id:it.dataset.id,title:(it.querySelector('b')||{}).textContent||'',channel:''};
-  let q=null;try{const src=it.dataset.src;q=(src?liveList(src):listItems()).slice()}catch(e){q=null}
-  openVidMenu(v,q);
+  openVidMenu(v);
 },true);
 
 // ---------- Qualität: wählbar, bis 4K (AV1) wenn angeboten, plus „Auto“ (Test) ----------
@@ -2646,7 +2622,7 @@ $('#ppBtn').onclick=e=>{e.stopPropagation();try{const st=player.getPlayerState()
 setInterval(()=>{try{
   if(!cur||!own.on||own.waiting)return;
   const d=ov.duration;
-  if(isFinite(d)&&d>3&&ov.currentTime>=d-0.7&&ov.paused&&!document.body.classList.contains('ended')&&!loopAll&&!(S.autoplay&&hasNext()))showReplay(true);
+  if(isFinite(d)&&d>3&&ov.currentTime>=d-0.7&&ov.paused&&!document.body.classList.contains('ended')&&!(S.autoplay&&hasNext()))showReplay(true);
 }catch(e){}},1000);
 
 // Titel: Tipp öffnet Beschreibung und Kommentare
@@ -3036,79 +3012,14 @@ renderList();
 
 // ====================== BraveTube 3.21 ======================
 // ---------- Wiederholen ----------
-let loopId=null,loopAll=false;
+let loopId=null;
 const loopOn=()=>!!(loopId&&cur&&cur.id===loopId);
-const loopMode=()=>loopAll?'all':(loopOn()?'one':'off');
-function loopLabel(m){return m==='all'?'Wiederholen: ganze Liste':m==='one'?'Wiederholen: dieses Video':'Wiederholen'}
-function paintLoop(){
-  const b=$('#loopBtn');
-  if(b){const m=loopMode();
-    b.classList.toggle('on',m!=='off');
-    b.setAttribute('data-lm',m==='all'?'L':m==='one'?'1':'');
-    b.setAttribute('aria-label',loopLabel(m));b.title=loopLabel(m);}
-  try{BA.loop=loopOn()}catch(e){}
-}
-function setLoop(m){
-  if(m==='one'){if(!cur)return toast('Erst ein Video starten.');loopId=cur.id;loopAll=false}
-  else if(m==='all'){loopId=null;loopAll=true}
-  else{loopId=null;loopAll=false}
-  loopTs=0;loopFast=0;loopEndTs=0;loopEndId='';clearTimeout(loopSafe);
-  paintLoop();
-  toast(m==='one'?'Wiederholen an: dieses Video läuft immer wieder.'
-       :m==='all'?'Wiederholen an: die ganze Liste läuft immer wieder.'
-       :'Wiederholen aus.',2600);
+function paintLoop(){const b=$('#loopBtn');if(b)b.classList.toggle('on',loopOn());try{BA.loop=loopOn()}catch(e){}}
+function toggleLoop(){
+  if(!cur)return toast('Erst ein Video starten.');
+  loopId=loopOn()?null:cur.id;paintLoop();
+  toast(loopOn()?'Wiederholen an: dieses Video läuft immer wieder.':'Wiederholen aus.',2200);
   if($('#vsDlg').open)paintVS();
-}
-// Knopf schaltet weiter: Aus -> dieses Video -> ganze Liste -> Aus
-function toggleLoop(){const m=loopMode();if(m==='off'&&!cur)return setLoop('all');setLoop(m==='off'?'one':m==='one'?'all':'off')}
-// Ende des Videos bei „ganze Liste“: nächstes Video, am Ende zurück zum ersten.
-// In diesem Modus startet jedes Video am Anfang (gespeicherte Stelle und YouTube-Fortschritt zählen hier nicht).
-let loopTs=0,loopFast=0,loopEndTs=0,loopEndId='',loopSafe=null;
-function qWith(n){return curQueue.map(x=>(x&&x.id===n.id)?n:x)}
-function loopAllNext(){
-  if(!loopAll||!cur)return null;
-  const now=Date.now();
-  loopFast=(now-loopTs<1500)?loopFast+1:0;loopTs=now;
-  if(loopFast>=5){                       // Notbremse: Videos enden sofort -> keine endlose Schleife
-    loopAll=false;loopId=null;paintLoop();
-    toast('Wiederholen aus: die Videos endeten sofort nach dem Start.',6000);
-    return null;
-  }
-  const i=curQueue.findIndex(v=>v&&v.id===cur.id);
-  const src=(i>=0&&curQueue[i+1])?curQueue[i+1]:curQueue[0];
-  if(!src)return null;
-  const base=(src.id===cur.id)?Object.assign({},src,{title:src.title||cur.title,channel:src.channel||cur.channel}):src;
-  const w=Object.assign({},base);w.pct=0;
-  try{src.pct=0}catch(e){}                 // Balken am Vorschaubild passt zum Neustart
-  if(pos[w.id]!==undefined){delete pos[w.id];store.set('bt_pos',pos)}
-  return w;
-}
-function loopAllHit(){
-  if(!loopAll||!cur)return false;
-  const now=Date.now();
-  if(now-loopEndTs<250){                       // dasselbe Videoende zweimal gemeldet (App und Player)
-    clearTimeout(loopSafe);
-    loopSafe=setTimeout(loopRescue,6000);      // falls danach wirklich nichts laeuft: Notausgang
-    return true;
-  }
-  loopEndTs=now;loopEndId=cur.id;
-  const n=loopAllNext();
-  if(!n)return false;
-  clearTimeout(loopSafe);
-  showReplay(false);
-  play(n,qWith(n));
-  return true;
-}
-// Wenn nach einer unterdrueckten Doppelmeldung wirklich nichts laeuft, nicht stillstehen
-function loopRescue(){
-  let alive=false;
-  try{
-    if(own.on)alive=(!ov.paused&&!ov.ended)||ov.currentTime>0.2||ov.readyState>=3||!!own.waiting;
-    else{const st=player&&player.getPlayerState?player.getPlayerState():-1;alive=(st===1||st===3)||(player&&player.getCurrentTime&&player.getCurrentTime()>0.2)}
-  }catch(e){alive=false}
-  if(alive)return;
-  loopAll=false;loopId=null;paintLoop();showReplay(true);
-  toast('Wiederholen aus: das Video ließ sich nicht wiederholen.',6000);
 }
 $('#loopBtn').onclick=e=>{e.stopPropagation();toggleLoop()};
 function loopHit(){
@@ -3139,34 +3050,13 @@ function pickAudioPref(ad){
 }
 function audName(x){return x.name||x.lang||x.id}
 const hlsC={};
-function hlsBoxHtml(id){
-  const w='<p class="vsN">'+(webC[id]?esc(webC[id]):'Angemeldeter Web-Zugang wird geprüft …')+'</p><p class="vsN">'+(poC[id]?esc(poC[id]):'PO-Token-Test läuft (bis 1 Minute) …')+'</p>';
-  const x=hlsC[id];
-  if(!x)return w+'<p class="vsN" id="hlsBox"><b>YouTube-Angebot (iOS):</b> wird geprüft …</p>';
-  if(x.err)return w+'<p class="vsN" id="hlsBox"><b>YouTube-Angebot (iOS):</b> '+esc(x.err)+'</p>';
-  const au=x.audio||[];
-  return w+'<p class="vsN" id="hlsBox"><b>YouTube-Angebot (iOS):</b><br>Tonspuren/Sprachen ('+au.length+'): '+(au.map(t=>esc(t.n||t.l)+(t.d?' (Standard)':'')).join(', ')||'keine')+'<br>Qualitäten: '+((x.res||[]).map(h=>h+'p').join(', ')||'keine')+'</p>';
-}
-const webC={},poC={};
-function poLoad(id){if(!appMode||poC[id]||poC['p'+id])return;poC['p'+id]=1;extReq('potest',id,70000).then(r=>{poC[id]=(r&&r.summary)?r.summary:('PO-Token-Test: '+String((r&&r.error)||'keine Antwort').slice(0,200));if($('#vsDlg').open)paintVS()})}
-function webLoad(id){if(!appMode||webC[id]||webC['p'+id])return;webC['p'+id]=1;extReq('webprobe',id,30000).then(r=>{webC[id]=(r&&r.summary)?r.summary:('Angemeldeter Web-Zugang: '+String((r&&r.error)||'keine Antwort (neue App-Version nötig?)').slice(0,160));if($('#vsDlg').open)paintVS()})}
-function hlsLoad(id){
-  webLoad(id);poLoad(id);
-  if(!appMode||hlsC[id]||hlsC['p'+id])return;
-  hlsC['p'+id]=1;
-  extReq('hls',id,25000).then(r=>{hlsC[id]=(r&&r.ok)?r:{err:String((r&&r.error)||'keine Antwort (neue App-Version nötig?)').slice(0,140)};if($('#vsDlg').open)paintVS()});
-}
+function hlsBoxHtml(id){return ''}
+function hlsLoad(id){}
 function vsExtra(){
-  const lm=loopMode();
-  let h='<div class="vsH">Wiederholen</div><div class="vsChips">'+
-    '<button type="button" data-loop="off"'+(lm==='off'?' class="sel"':'')+'>Aus</button>'+
-    '<button type="button" data-loop="one"'+(lm==='one'?' class="sel"':'')+'>Dieses Video</button>'+
-    '<button type="button" data-loop="all"'+(lm==='all'?' class="sel"':'')+'>Ganze Liste'+(curQueue.length>1?' <small>'+curQueue.length+' Videos</small>':'')+'</button></div>'+
-    (lm==='all'&&curQueue.length<2?'<p class="vsN">In dieser Liste ist nur ein Video, es läuft deshalb immer wieder.</p>':'');
+  let h='<div class="vsH">Wiederholen</div><div class="vsChips"><button type="button" data-loop="1"'+(loopOn()?' class="sel"':'')+'>'+(loopOn()?'An – dieses Video wiederholt sich':'Aus')+'</button></div>';
   h+='<div class="vsH">Tonspur (Synchronisation)</div>';
   const ad=own.on&&own.ad;
-  if(!ad&&own.on&&cur){hlsLoad(cur.id)}
-  if(!ad)h+=own.on?'<p class="vsN">Dieses Video läuft gerade als einfache Datei (Bild und Ton zusammen). Darin steckt nur eine Tonspur, deshalb gibt es keine Sprach-Auswahl. Sie erscheint, sobald YouTube getrennte Bild- und Tonspuren freigibt.</p>':'<p class="vsN">Die Auswahl der Tonspur gibt es im werbefreien BraveTube-Player (nicht im YouTube-Player mit Werbung).</p>';
+    if(!ad)h+=own.on?'<p class="vsN">Dieses Video läuft gerade als einfache Datei (Bild und Ton zusammen). Darin steckt nur eine Tonspur, deshalb gibt es keine Sprach-Auswahl. Sie erscheint, sobald YouTube getrennte Bild- und Tonspuren freigibt.</p>':'<p class="vsN">Die Auswahl der Tonspur gibt es im werbefreien BraveTube-Player (nicht im YouTube-Player mit Werbung).</p>';
   else if(!Array.isArray(ad.auds))h+='<p class="vsN">Für die Tonspur-Auswahl, auch die automatische Synchronisation, braucht die App die neue Version.</p>';
   else if(ad.auds.length<2)h+='<p class="vsN">YouTube bietet für dieses Video nur eine Tonspur an: <b>'+esc(ad.auds[0]?audName(ad.auds[0]):'Original')+'</b>.</p>';
   else{
@@ -3194,7 +3084,7 @@ async function switchAudio(id){
 $('#vsBody').addEventListener('click',e=>{
   const a=e.target.closest('[data-au]'),l=e.target.closest('[data-loop]'),t=e.target.closest('[data-tv]');
   if(a){switchAudio(a.dataset.au)}
-  else if(l){setLoop(l.dataset.loop||'off')}
+  else if(l){toggleLoop()}
   else if(t){$('#vsDlg').close();openTv()}
 });
 
