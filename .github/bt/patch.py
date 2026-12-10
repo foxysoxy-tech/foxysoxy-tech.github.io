@@ -1,7 +1,37 @@
-import os,re,sys
+import os,re,sys,shutil
 J='android/app/src/main/java/com/foxysoxy/bravetube/'
+BT=os.path.dirname(os.path.abspath(__file__))
 def rd(p): return open(p,encoding='utf-8').read()
 def wr(p,s): open(p,'w',encoding='utf-8').write(s)
+
+# 0) Neue Fassungen ueber den aus build-app.yml entpackten Baum kopieren.
+#    Erst danach kommen die Testhaken, damit sie auf die neuen Dateien greifen.
+NEU=['NativeAudio.java','MainActivity.java','YtFetcher.java']
+for d in NEU:
+    q=os.path.join(BT,d)
+    assert os.path.isfile(q), 'fehlt in .github/bt/: '+d
+    assert os.path.isfile(J+d), 'Baum nicht entpackt, fehlt: '+J+d
+    shutil.copyfile(q,J+d)
+    assert rd(J+d)==rd(q), 'Kopie weicht ab: '+d
+# Belegen, dass wirklich die neue Fassung im Baum liegt (sonst liefe der Test auf dem alten Stand)
+_n=rd(J+'NativeAudio.java')
+for muster,anz in [('static org.json.JSONObject streamJson(String videoId, boolean mitSpeicher) {',1),
+                   ('private static final int PAR = 2;',1),
+                   ('private static final int CACHE_MAX = 40;',1),
+                   ('static boolean opensOnce(',1),
+                   ('static boolean opensFar(',1),
+                   ('shoot(vid, idx, vd, null)',1),
+                   ('shoot(videoId, idx, null, null)',1),
+                   ('shoot(videoId, idx, vd, pot)',1),
+                   ('mintLimited(vd)',1)]:
+    assert _n.count(muster)==anz, 'NativeAudio: %r %d Treffer, erwartet %d'%(muster,_n.count(muster),anz)
+assert _n.count('android.util.Log.i("BTPOT"')>=5, 'NativeAudio: zu wenige BTPOT-Meldungen'
+assert _n.count('android.util.Log.i("BTPERF"')>=5, 'NativeAudio: zu wenige BTPERF-Meldungen'
+_m=rd(J+'MainActivity.java')
+assert _m.count('private final ExecutorService streamEx = Executors.newSingleThreadExecutor();')==1, 'MainActivity: streamEx fehlt'
+assert _m.count('("range".equals(kind) ? rangeEx : "stream".equals(kind) ? streamEx : bg).execute(')==1, 'MainActivity: Verteilung auf streamEx fehlt'
+assert rd(J+'YtFetcher.java').count('NativeAudio.streamJson(videoId, false);')==1, 'YtFetcher: Diagnose umgeht den Zwischenspeicher nicht'
+print('neue Fassungen kopiert: '+', '.join(NEU))
 
 # MainActivity
 p=J+'MainActivity.java'
@@ -24,7 +54,7 @@ if 'isMuxedItag' not in s:
 if 'selfTest(' not in s:
     k='        web.loadUrl(last);\n'
     assert s.count(k)==1, 'Stelle 2 nicht gefunden'
-    s=s.replace(k,'        if (getIntent() != null && getIntent().getStringExtra("testurl") != null) NativeAudio.testUrl = getIntent().getStringExtra("testurl");\n        web.loadUrl(getIntent() != null && getIntent().getStringExtra("selftest") != null ? SITE + "BraveTube3.20.html" : last);\n'+'        if (getIntent() != null && getIntent().getStringExtra("selftest") != null) selfTest(getIntent().getStringExtra("selftest"));\n'+'        if (getIntent() != null && getIntent().getStringExtra("potest") != null) poTestRun(getIntent().getStringExtra("potest"));\n')
+    s=s.replace(k,'        if (getIntent() != null && getIntent().getStringExtra("testurl") != null) NativeAudio.testUrl = getIntent().getStringExtra("testurl");\n        web.loadUrl(getIntent() != null && getIntent().getStringExtra("selftest") != null ? SITE + "BraveTube3.30.html" : last);\n'+'        if (getIntent() != null && getIntent().getStringExtra("selftest") != null) selfTest(getIntent().getStringExtra("selftest"));\n'+'        if (getIntent() != null && getIntent().getStringExtra("potest") != null) poTestRun(getIntent().getStringExtra("potest"));\n')
     i=s.rstrip().rfind('}')
     s=s[:i]+'''
     // Phase 3: echtes YouTube. Prueft, ob ein PO-Token erzeugt werden kann und ob die
@@ -77,12 +107,21 @@ if 'selfTest(' not in s:
 wr(p,s)
 
 # NativeAudio: Testadresse statt YouTube (nur gesetzt, wenn der Selbsttest sie per Intent mitgibt)
+# Angepasst an die neue Struktur: streamJson(videoId) ist nur noch der Umweg auf
+# streamJson(videoId, mitSpeicher). Die Testzweige muessen an den Anfang des try-Blocks der
+# zweistelligen Fassung, also VOR Zwischenspeicher und VOR dem Holen der Besucherkennung.
 p=J+'NativeAudio.java'
 n=rd(p)
 if 'testUrl' not in n:
-    k='    static org.json.JSONObject streamJson(String videoId) {\n        org.json.JSONObject out = new org.json.JSONObject();\n        try {\n'
-    assert n.count(k)==1, 'Stelle 3 nicht gefunden'
-    n=n.replace(k,'    static volatile String testUrl = null;\n\n'+k+'            if ("AD".equals(testUrl)) { java.net.HttpURLConnection hc = (java.net.HttpURLConnection) new java.net.URL("https://foxysoxy-tech.github.io/bt-test/ad.json").openConnection(); java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(); java.io.InputStream is = hc.getInputStream(); byte[] bf = new byte[8192]; int rn; while ((rn = is.read(bf)) > 0) bo.write(bf, 0, rn); is.close(); String js = bo.toString("UTF-8").replace("itag=137", "itag=137&pot=t").replace("itag=140", "itag=140&pot=t"); out.put("ok", true); out.put("ad", new org.json.JSONObject(js)); out.put("client", "TEST (getrennte Spuren)"); streamUa = "BraveTube-Test"; return out; }\n            if (testUrl != null) { out.put("ok", true); out.put("url", testUrl); out.put("client", "TEST (nur Bild+Ton in einer Datei)"); streamUa = "BraveTube-Test"; return out; }\n')
+    f='    static org.json.JSONObject streamJson(String videoId) { return streamJson(videoId, true); }\n'
+    assert n.count(f)==1, 'Stelle 3a nicht gefunden'
+    n=n.replace(f,'    static volatile String testUrl = null;\n\n'+f)
+    k='    static org.json.JSONObject streamJson(String videoId, boolean mitSpeicher) {\n        long t00 = System.currentTimeMillis();\n        org.json.JSONObject out = new org.json.JSONObject();\n        try {\n'
+    assert n.count(k)==1, 'Stelle 3b nicht gefunden'
+    n=n.replace(k,k+'            if ("AD".equals(testUrl)) { java.net.HttpURLConnection hc = (java.net.HttpURLConnection) new java.net.URL("https://foxysoxy-tech.github.io/bt-test/ad.json").openConnection(); java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(); java.io.InputStream is = hc.getInputStream(); byte[] bf = new byte[8192]; int rn; while ((rn = is.read(bf)) > 0) bo.write(bf, 0, rn); is.close(); String js = bo.toString("UTF-8").replace("itag=137", "itag=137&pot=t").replace("itag=140", "itag=140&pot=t"); out.put("ok", true); out.put("ad", new org.json.JSONObject(js)); out.put("client", "TEST (getrennte Spuren)"); streamUa = "BraveTube-Test"; return out; }\n            if (testUrl != null) { out.put("ok", true); out.put("url", testUrl); out.put("client", "TEST (nur Bild+Ton in einer Datei)"); streamUa = "BraveTube-Test"; return out; }\n')
+    assert n.count('static volatile String testUrl = null;')==1, 'Stelle 3: Feld nicht angelegt'
+    assert n.count('if (testUrl != null) { out.put("ok", true); out.put("url", testUrl);')==1, 'Stelle 3: Testzweig nicht gesetzt'
+    assert n.count('if ("AD".equals(testUrl))')==1, 'Stelle 3: AD-Zweig nicht gesetzt'
     wr(p,n)
 
 # StreamProxy: im Testmodus zeigt test.googlevideo.com auf das Testvideo auf der GitHub-Seite
@@ -112,4 +151,32 @@ if 'testMap(' not in n:
     assert n.count(k)==1, 'YtFetcher: Stelle nicht gefunden'
     n=n.replace(k,'            url = StreamProxy.testMap(url);\n'+k)
     wr(p,n)
+
+# Schlusskontrolle: Testhaken UND neue Logik muessen gemeinsam im Baum stehen
+ma,na,sp,yf=rd(J+'MainActivity.java'),rd(J+'NativeAudio.java'),rd(J+'StreamProxy.java'),rd(J+'YtFetcher.java')
+for datei,muster,txt,anz in [
+    ('MainActivity','isMuxedItag',ma,2),
+    ('MainActivity','static boolean isMuxedItag(String t) {',ma,1),
+    ('MainActivity','private void selfTest(final String id) {',ma,1),
+    ('MainActivity','private void poTestRun(final String id) {',ma,1),
+    ('MainActivity','getStringExtra("testurl")',ma,2),
+    ('MainActivity','getStringExtra("selftest")',ma,3),
+    ('MainActivity','getStringExtra("potest")',ma,2),
+    ('MainActivity','SITE + "BraveTube3.30.html"',ma,1),
+    ('MainActivity','streamEx',ma,2),
+    ('NativeAudio','static volatile String testUrl = null;',na,1),
+    ('NativeAudio','if ("AD".equals(testUrl))',na,1),
+    ('NativeAudio','streamJson(String videoId, boolean mitSpeicher)',na,1),
+    ('NativeAudio','private static final int PAR = 2;',na,1),
+    ('NativeAudio','mintLimited(vd)',na,1),
+    ('StreamProxy','url = testMap(url);',sp,3),
+    ('StreamProxy','static String testMap(String url) {',sp,1),
+    ('YtFetcher','url = StreamProxy.testMap(url);',yf,1),
+    ('YtFetcher','NativeAudio.streamJson(videoId, false);',yf,1)]:
+    got=txt.count(muster)
+    assert got==anz, 'Schlusskontrolle %s: %r %d Treffer, erwartet %d'%(datei,muster,got,anz)
+# Der Testzweig muss VOR dem Zwischenspeicher und VOR der Besucherkennung stehen
+i_test=na.index('if (testUrl != null) { out.put("ok", true); out.put("url", testUrl);')
+assert i_test < na.index('Entry hit = cacheGet(videoId);'), 'Testzweig steht hinter dem Zwischenspeicher'
+assert i_test < na.index('final String vd = sessionVd();'), 'Testzweig steht hinter der Besucherkennung'
 print('gepatcht')

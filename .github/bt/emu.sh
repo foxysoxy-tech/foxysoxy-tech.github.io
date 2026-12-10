@@ -32,7 +32,7 @@ timeout 30 adb shell am force-stop com.foxysoxy.bravetube
 sleep 3
 timeout 30 adb logcat -c
 timeout 30 adb shell am start -n com.foxysoxy.bravetube/.MainActivity --es potest p3ug4IRm_ic
-sleep 130
+sleep 170
 timeout 90 adb logcat -d -v brief > alllog3.txt
 grep BTPOT alllog3.txt > btpot.log
 echo "Phase 3 fertig: $(wc -l < btpot.log) BTPOT-Zeilen"
