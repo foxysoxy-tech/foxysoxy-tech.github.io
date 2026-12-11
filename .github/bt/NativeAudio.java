@@ -475,15 +475,22 @@ final class NativeAudio {
         return a;
     }
 
-    static org.json.JSONObject streamJson(String videoId) { return streamJson(videoId, true); }
+    static org.json.JSONObject streamJson(String videoId) { return streamJson(videoId, true, false); }
 
-    /** mitSpeicher=false: die Diagnose (YtFetcher.potest) soll die frische Abfrage sehen und keine Spuren hinterlassen. */
-    static org.json.JSONObject streamJson(String videoId, boolean mitSpeicher) {
+    static org.json.JSONObject streamJson(String videoId, boolean mitSpeicher) { return streamJson(videoId, mitSpeicher, false); }
+
+    /**
+     * mitSpeicher=false: die Diagnose (YtFetcher.potest) soll die frische Abfrage sehen und keine Spuren hinterlassen.
+     * tokenErzwingen=true: die Seite hat beim Abspielen 403 bekommen, obwohl die Leseprobe durchging.
+     * Dann wird gleich in Stufe 0 ein PO-Token geholt und an alle Adressen gehaengt, und das Ergebnis
+     * wandert nicht in den Zwischenspeicher, weil das Token nur begrenzt gilt.
+     */
+    static org.json.JSONObject streamJson(String videoId, boolean mitSpeicher, boolean tokenErzwingen) {
         long t00 = System.currentTimeMillis();
         org.json.JSONObject out = new org.json.JSONObject();
         try {
             if (videoId == null || !videoId.matches("^[A-Za-z0-9_-]{11}$")) { out.put("error", "Ungültiges Video"); return out; }
-            if (mitSpeicher) {
+            if (mitSpeicher && !tokenErzwingen) {
                 Entry hit = cacheGet(videoId);
                 if (hit != null) {
                     streamUa = hit.ua;
@@ -501,11 +508,16 @@ final class NativeAudio {
 
             // Stufe 0: wie bisher mit Besucherkennung (auf dem Gerät bewiesener Normalweg), die ersten Zugänge gleichzeitig
             final String vd = sessionVd();
+            final String pot0 = (tokenErzwingen && !vd.isEmpty()) ? mintLimited(vd) : null;
+            if (tokenErzwingen) {
+                android.util.Log.i("BTPOT", "Erzwungen (403 beim Abspielen): Stufe 0 gleich mit PO-Token ("
+                        + (pot0 == null ? 0 : pot0.length()) + " Zeichen)");
+            }
             int par = Math.min(PAR, ord.length);
             java.util.concurrent.ExecutorCompletionService<Shot> cs = new java.util.concurrent.ExecutorCompletionService<>(pool());
             for (int i = 0; i < par; i++) {
                 final int idx = ord[i];
-                cs.submit(() -> shoot(vid, idx, vd, null));
+                cs.submit(() -> shoot(vid, idx, vd, pot0));
             }
             for (int i = 0; i < par; i++) {
                 Shot s;
@@ -516,7 +528,7 @@ final class NativeAudio {
                 if (!s.note.isEmpty()) { if (all.length() > 0) all.append(" | "); all.append(s.note); }
             }
             for (int i = par; i < ord.length; i++) {
-                Shot s = shoot(videoId, ord[i], vd, null);
+                Shot s = shoot(videoId, ord[i], vd, pot0);
                 if (s.ans != null) return deliver(videoId, s, t00, "nacheinander", mitSpeicher);
                 if (s.weak != null) { if (weak == null) weak = s; again.add(s.idx); }
                 if (s.blocked && !s.dead) again.add(s.idx);

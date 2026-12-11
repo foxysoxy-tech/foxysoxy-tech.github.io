@@ -64,7 +64,7 @@ public class MainActivity extends Activity {
 
     static final String HOST = "foxysoxy-tech.github.io";
     static final String SITE = "https://" + HOST + "/";
-    static final String FALLBACK_PAGE = "BraveTube3.27.html";
+    static final String FALLBACK_PAGE = "BraveTube3.31.html";
     static final String API_LIST = "https://api.github.com/repos/foxysoxy-tech/foxysoxy-tech.github.io/contents/";
     static final String ACTION_TOGGLE = "com.foxysoxy.bravetube.TOGGLE";
     static final String ACTION_AUDIO = "com.foxysoxy.bravetube.AUDIO";

@@ -79,7 +79,17 @@ final class YtFetcher {
             switch (kind) {
                 case "home": url = "https://www.youtube.com/"; break;
                 case "more": return fetchMore(arg, cookie);
-                case "stream": return NativeAudio.streamJson(arg);
+                case "stream": {
+                    // "ID" wie bisher, "ID|pot" erzwingt das PO-Token (die Seite bekam 403 beim Abspielen)
+                    String svid = arg == null ? "" : arg;
+                    boolean mitToken = false;
+                    int bar = svid.indexOf('|');
+                    if (bar > 0) {
+                        mitToken = svid.substring(bar + 1).contains("pot");
+                        svid = svid.substring(0, bar);
+                    }
+                    return mitToken ? NativeAudio.streamJson(svid, false, true) : NativeAudio.streamJson(svid, true);
+                }
                 case "hls": return NativeAudio.hlsInfo(arg);
                 case "proxy": { JSONObject po = new JSONObject(); po.put("ok", true); po.put("last", StreamProxy.last); po.put("n", StreamProxy.count); return po; }
                 case "range": return rangeFetch(arg);

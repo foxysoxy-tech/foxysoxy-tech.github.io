@@ -20,10 +20,11 @@ for muster,anz in [('static org.json.JSONObject streamJson(String videoId, boole
                    ('private static final int CACHE_MAX = 40;',1),
                    ('static boolean opensOnce(',1),
                    ('static boolean opensFar(',1),
-                   ('shoot(vid, idx, vd, null)',1),
+                   ('shoot(vid, idx, vd, pot0)',1),
                    ('shoot(videoId, idx, null, null)',1),
                    ('shoot(videoId, idx, vd, pot)',1),
-                   ('mintLimited(vd)',1)]:
+                   ('mintLimited(vd)',2),
+                   ('streamJson(String videoId, boolean mitSpeicher, boolean tokenErzwingen)',1)]:
     assert _n.count(muster)==anz, 'NativeAudio: %r %d Treffer, erwartet %d'%(muster,_n.count(muster),anz)
 assert _n.count('android.util.Log.i("BTPOT"')>=5, 'NativeAudio: zu wenige BTPOT-Meldungen'
 assert _n.count('android.util.Log.i("BTPERF"')>=5, 'NativeAudio: zu wenige BTPERF-Meldungen'
@@ -54,7 +55,7 @@ if 'isMuxedItag' not in s:
 if 'selfTest(' not in s:
     k='        web.loadUrl(last);\n'
     assert s.count(k)==1, 'Stelle 2 nicht gefunden'
-    s=s.replace(k,'        if (getIntent() != null && getIntent().getStringExtra("testurl") != null) NativeAudio.testUrl = getIntent().getStringExtra("testurl");\n        web.loadUrl(getIntent() != null && getIntent().getStringExtra("selftest") != null ? SITE + "BraveTube3.30.html" : last);\n'+'        if (getIntent() != null && getIntent().getStringExtra("selftest") != null) selfTest(getIntent().getStringExtra("selftest"));\n'+'        if (getIntent() != null && getIntent().getStringExtra("potest") != null) poTestRun(getIntent().getStringExtra("potest"));\n')
+    s=s.replace(k,'        if (getIntent() != null && getIntent().getStringExtra("testurl") != null) NativeAudio.testUrl = getIntent().getStringExtra("testurl");\n        web.loadUrl(getIntent() != null && getIntent().getStringExtra("selftest") != null ? SITE + "BraveTube3.31.html" : last);\n'+'        if (getIntent() != null && getIntent().getStringExtra("selftest") != null) selfTest(getIntent().getStringExtra("selftest"));\n'+'        if (getIntent() != null && getIntent().getStringExtra("potest") != null) poTestRun(getIntent().getStringExtra("potest"));\n')
     i=s.rstrip().rfind('}')
     s=s[:i]+'''
     // Phase 3: echtes YouTube. Prueft, ob ein PO-Token erzeugt werden kann und ob die
@@ -94,13 +95,38 @@ if 'selfTest(' not in s:
         final String probe = "(function(){var v=document.getElementById('ownV');var o={};try{o.am=String(typeof appMode!=='undefined'&&appMode);o.cur=(typeof cur!=='undefined'&&cur)?cur.id:null;o.own=(typeof own!=='undefined')?{on:own.on,w:own.waiting,bad:own.bad,nerr:own.nerr,fmt:own.fmt,cl:own.client,q:own.q,retry:own.retry}:null;var tt=document.getElementById('toast');o.toast=tt?tt.textContent.slice(0,200):null;var w=document.getElementById('why');o.why=w?w.textContent.slice(0,200):null;o.url=location.href.slice(0,60)}catch(e){o.ex=String(e)}if(v){o.t=v.currentTime;o.d=v.duration;o.rs=v.readyState;o.vw=v.videoWidth;o.sk=v.seeking;o.bf=v.buffered.length?v.buffered.end(v.buffered.length-1):0;o.p=v.paused;o.e=v.error?v.error.code+':'+(v.error.message||''):null;o.s=(v.currentSrc||'').slice(0,50)}else o.v='kein ownV';return JSON.stringify(o)})()";
         final String seek60 = "(function(){var v=document.getElementById('ownV');if(v&&v.duration>0){v.currentTime=v.duration*0.6}return 'seek60'})()";
         final String seek10 = "(function(){var v=document.getElementById('ownV');if(v&&v.duration>0){v.currentTime=v.duration*0.1}return 'seek10'})()";
-        ui.postDelayed(() -> jsLog("start", "(function(){try{play({id:'" + id + "',title:'selftest'});return 'play ok'}catch(e){return 'play fehler '+e}})()"), 30000);
-        ui.postDelayed(() -> jsLog("t1", probe), 50000);
-        ui.postDelayed(() -> jsLog("seek1", seek60), 51000);
-        ui.postDelayed(() -> jsLog("t2", probe), 60000);
-        ui.postDelayed(() -> jsLog("seek2", seek10), 61000);
-        ui.postDelayed(() -> jsLog("t3", probe), 70000);
-        ui.postDelayed(() -> android.util.Log.i("BTTEST", "proxy: " + android.text.TextUtils.htmlEncode(StreamProxy.last) + " n=" + StreamProxy.count), 71000);
+        pProbe = probe; pSeek60 = seek60; pSeek10 = seek10;
+        selfTestStart(id, 0);
+    }
+
+    private String pProbe, pSeek60, pSeek10;
+
+    /** Erst starten, wenn die Seite wirklich geladen ist; sonst bis zu fuenfmal neu laden. */
+    private void selfTestStart(final String id, final int versuch) {
+        ui.postDelayed(() -> web.evaluateJavascript(
+                "(function(){try{return (typeof play==='function'&&document.getElementById('ownV'))?'bereit':('wartet '+location.href.slice(0,40))}catch(e){return 'wartet '+e}})()",
+                r -> {
+                    android.util.Log.i("BTTEST", "bereit" + versuch + ": " + r);
+                    if (r != null && r.contains("bereit")) {
+                        jsLog("start", "(function(){try{play({id:'" + id + "',title:'selftest'});return 'play ok'}catch(e){return 'play fehler '+e}})()");
+                        selfTestProbes();
+                    } else if (versuch < 5) {
+                        if (versuch >= 1) web.loadUrl(SITE + "BraveTube3.31.html");
+                        selfTestStart(id, versuch + 1);
+                    } else {
+                        android.util.Log.i("BTTEST", "start: Seite nicht geladen");
+                        selfTestProbes();
+                    }
+                }), versuch == 0 ? 15000 : 7000);
+    }
+
+    private void selfTestProbes() {
+        ui.postDelayed(() -> jsLog("t1", pProbe), 20000);
+        ui.postDelayed(() -> jsLog("seek1", pSeek60), 21000);
+        ui.postDelayed(() -> jsLog("t2", pProbe), 30000);
+        ui.postDelayed(() -> jsLog("seek2", pSeek10), 31000);
+        ui.postDelayed(() -> jsLog("t3", pProbe), 40000);
+        ui.postDelayed(() -> android.util.Log.i("BTTEST", "proxy: " + android.text.TextUtils.htmlEncode(StreamProxy.last) + " n=" + StreamProxy.count), 41000);
     }
 }
 '''
@@ -113,10 +139,10 @@ wr(p,s)
 p=J+'NativeAudio.java'
 n=rd(p)
 if 'testUrl' not in n:
-    f='    static org.json.JSONObject streamJson(String videoId) { return streamJson(videoId, true); }\n'
+    f='    static org.json.JSONObject streamJson(String videoId) { return streamJson(videoId, true, false); }\n'
     assert n.count(f)==1, 'Stelle 3a nicht gefunden'
     n=n.replace(f,'    static volatile String testUrl = null;\n\n'+f)
-    k='    static org.json.JSONObject streamJson(String videoId, boolean mitSpeicher) {\n        long t00 = System.currentTimeMillis();\n        org.json.JSONObject out = new org.json.JSONObject();\n        try {\n'
+    k='    static org.json.JSONObject streamJson(String videoId, boolean mitSpeicher, boolean tokenErzwingen) {\n        long t00 = System.currentTimeMillis();\n        org.json.JSONObject out = new org.json.JSONObject();\n        try {\n'
     assert n.count(k)==1, 'Stelle 3b nicht gefunden'
     n=n.replace(k,k+'            if ("AD".equals(testUrl)) { java.net.HttpURLConnection hc = (java.net.HttpURLConnection) new java.net.URL("https://foxysoxy-tech.github.io/bt-test/ad.json").openConnection(); java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(); java.io.InputStream is = hc.getInputStream(); byte[] bf = new byte[8192]; int rn; while ((rn = is.read(bf)) > 0) bo.write(bf, 0, rn); is.close(); String js = bo.toString("UTF-8").replace("itag=137", "itag=137&pot=t").replace("itag=140", "itag=140&pot=t"); out.put("ok", true); out.put("ad", new org.json.JSONObject(js)); out.put("client", "TEST (getrennte Spuren)"); streamUa = "BraveTube-Test"; return out; }\n            if (testUrl != null) { out.put("ok", true); out.put("url", testUrl); out.put("client", "TEST (nur Bild+Ton in einer Datei)"); streamUa = "BraveTube-Test"; return out; }\n')
     assert n.count('static volatile String testUrl = null;')==1, 'Stelle 3: Feld nicht angelegt'
@@ -158,17 +184,19 @@ for datei,muster,txt,anz in [
     ('MainActivity','isMuxedItag',ma,2),
     ('MainActivity','static boolean isMuxedItag(String t) {',ma,1),
     ('MainActivity','private void selfTest(final String id) {',ma,1),
+    ('MainActivity','private void selfTestStart(final String id, final int versuch) {',ma,1),
+    ('MainActivity','private void selfTestProbes() {',ma,1),
     ('MainActivity','private void poTestRun(final String id) {',ma,1),
     ('MainActivity','getStringExtra("testurl")',ma,2),
     ('MainActivity','getStringExtra("selftest")',ma,3),
     ('MainActivity','getStringExtra("potest")',ma,2),
-    ('MainActivity','SITE + "BraveTube3.30.html"',ma,1),
+    ('MainActivity','SITE + "BraveTube3.31.html"',ma,2),
     ('MainActivity','streamEx',ma,2),
     ('NativeAudio','static volatile String testUrl = null;',na,1),
     ('NativeAudio','if ("AD".equals(testUrl))',na,1),
     ('NativeAudio','streamJson(String videoId, boolean mitSpeicher)',na,1),
     ('NativeAudio','private static final int PAR = 2;',na,1),
-    ('NativeAudio','mintLimited(vd)',na,1),
+    ('NativeAudio','mintLimited(vd)',na,2),
     ('StreamProxy','url = testMap(url);',sp,3),
     ('StreamProxy','static String testMap(String url) {',sp,1),
     ('YtFetcher','url = StreamProxy.testMap(url);',yf,1),
