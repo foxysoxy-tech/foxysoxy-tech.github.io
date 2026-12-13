@@ -3,6 +3,7 @@ A="timeout 60 adb"
 ( while true; do echo "HOST $(date +%T) $(free -m | awk 'NR==2{print $3"/"$2" MB benutzt, frei "$7}') cpu $(nproc) qemu_rss_kb $(ps -C qemu-system-x86_64 -o rss= | head -1) load $(cut -d" " -f1 /proc/loadavg)"; sleep 5; done ) >> host.log 2>&1 &
 MON=$!
 $A install -r BraveTube.apk
+$A logcat -G 16M || true          # sonst verdraengt das Chromium-Geplapper die Testzeilen, bevor wir sie abholen
 $A logcat -c
 $A shell am start -n com.foxysoxy.bravetube/.MainActivity --es selftest p3ug4IRm_ic --es testurl 'https://foxysoxy-tech.github.io/bt-test/test.mp4?itag=18'
 for i in 1 2 3 4 5 6 7 8; do
@@ -17,11 +18,19 @@ timeout 30 adb shell am force-stop com.foxysoxy.bravetube
 sleep 3
 timeout 30 adb logcat -c
 timeout 30 adb shell am start -n com.foxysoxy.bravetube/.MainActivity --es selftest p3ug4IRm_ic --es testurl AD
-sleep 85
-timeout 90 adb logcat -d -v brief > alllog2.txt
+( timeout 150 adb logcat -v brief > alllog2.txt ) &
+LOG2=$!
+sleep 125
+kill $LOG2 2>/dev/null; wait $LOG2 2>/dev/null
+[ -s alllog2.txt ] || timeout 90 adb logcat -d -v brief > alllog2.txt
 grep BTTEST alllog2.txt > bttest2.log
 cat alllog1.txt alllog2.txt > alllog.txt
 echo "Phase 2 fertig: $(wc -l < alllog2.txt) Zeilen"
+echo "============== PHASE 2 (getrennte Spuren) =============="
+cat bttest2.log
+echo "--- letzte App-/WebView-Zeilen aus Phase 2 ---"
+grep -E "BTTEST|BTPOT|chromium|FATAL|AndroidRuntime|bravetube" alllog2.txt | tail -40
+echo "======================================================="
 
 # ---- Phase 3: echtes YouTube (PO-Token und getrennte Spuren) ----
 echo "--- Netz des Laufers ---"
@@ -32,8 +41,11 @@ timeout 30 adb shell am force-stop com.foxysoxy.bravetube
 sleep 3
 timeout 30 adb logcat -c
 timeout 30 adb shell am start -n com.foxysoxy.bravetube/.MainActivity --es potest p3ug4IRm_ic
-sleep 170
-timeout 90 adb logcat -d -v brief > alllog3.txt
+( timeout 200 adb logcat -v brief > alllog3.txt ) &
+LOG3=$!
+sleep 175
+kill $LOG3 2>/dev/null; wait $LOG3 2>/dev/null
+[ -s alllog3.txt ] || timeout 90 adb logcat -d -v brief > alllog3.txt
 grep BTPOT alllog3.txt > btpot.log
 echo "Phase 3 fertig: $(wc -l < btpot.log) BTPOT-Zeilen"
 echo "=================== PO-TOKEN-TEST ==================="
