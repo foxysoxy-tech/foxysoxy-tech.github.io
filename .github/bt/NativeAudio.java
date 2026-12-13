@@ -285,7 +285,7 @@ final class NativeAudio {
             o.put("ok", true);
             if (cid == null || cid.isEmpty()) return o;
             String n = cid.trim();
-            if (idxOf(n) < 0) return o;
+            if (idxOf(n) < 0) { o.put("note", "unbekannter Zugang: " + n); return o; }
             lastGood = n;
             android.content.Context cx = PoToken.ctx;
             if (cx != null) cx.getSharedPreferences("bt", android.content.Context.MODE_PRIVATE).edit().putString("stream_client", n).apply();
@@ -298,15 +298,13 @@ final class NativeAudio {
     private static void forgetGood(String name) {
         try {
             if (name == null || name.isEmpty()) return;
-            String g = lastGood;
-            if (g == null) {
-                android.content.Context c0 = PoToken.ctx;
-                g = c0 == null ? "" : c0.getSharedPreferences("bt", android.content.Context.MODE_PRIVATE).getString("stream_client", "");
-            }
-            if (g == null || !matches(g, name)) return;
-            lastGood = "";
+            if (lastGood != null && matchesAny(lastGood, name)) lastGood = "";      // Sitzungstreffer fallen lassen
             android.content.Context cx = PoToken.ctx;
-            if (cx != null) cx.getSharedPreferences("bt", android.content.Context.MODE_PRIVATE).edit().remove("stream_client").apply();
+            if (cx == null) return;
+            android.content.SharedPreferences pr = cx.getSharedPreferences("bt", android.content.Context.MODE_PRIVATE);
+            String g = pr.getString("stream_client", "");
+            if (g == null || g.isEmpty() || !matchesAny(g, name)) return;           // nur den wirklich gespeicherten Zugang loeschen
+            pr.edit().remove("stream_client").apply();
             android.util.Log.i("BTPERF", "Zugang verworfen: " + g);
         } catch (Exception ignored) { }
     }
@@ -324,6 +322,13 @@ final class NativeAudio {
         return clientName.equals(w) || clientName.startsWith(w + " ");
     }
 
+    /** Mehrere Zugaenge auf einmal, mit Komma getrennt: "ANDROID 20.10.38,ANDROID_VR 1.65.10". */
+    private static boolean matchesAny(String clientName, String wantedList) {
+        if (wantedList == null) return false;
+        for (String w : wantedList.split(",")) if (matches(clientName, w)) return true;
+        return false;
+    }
+
     /** Grundreihenfolge aus der Diagnose, aber der zuletzt erfolgreiche Zugang zuerst. */
     private static int[] order() { return order(null); }
 
@@ -338,7 +343,7 @@ final class NativeAudio {
         if (skip == null || skip.trim().isEmpty()) return pref;
         int[] tmp = new int[pref.length];
         int m = 0;
-        for (int b : pref) if (!matches(CLIENTS[b][0] + " " + CLIENTS[b][1], skip)) tmp[m++] = b;
+        for (int b : pref) if (!matchesAny(CLIENTS[b][0] + " " + CLIENTS[b][1], skip)) tmp[m++] = b;
         if (m == 0) return pref;                       // alles ausgeschlossen waere schlechter als nichts
         int[] res = new int[m];
         System.arraycopy(tmp, 0, res, 0, m);
@@ -380,7 +385,7 @@ final class NativeAudio {
 
     private static String withPot(String url, String pot) {
         if (url == null || url.isEmpty() || pot == null || pot.isEmpty()) return url;
-        if (url.contains("pot=")) return url;
+        if (url.matches(".*[?&]pot=.*")) return url;
         return url + (url.indexOf('?') < 0 ? "?" : "&") + "pot=" + pot;
     }
 
@@ -558,7 +563,10 @@ final class NativeAudio {
                 android.util.Log.i("BTPERF", "Diagnose: Zwischenspeicher übergangen");
             }
             final String vid = videoId;
-            if (skip != null && !skip.trim().isEmpty()) forgetGood(skip);
+            if (skip != null && !skip.trim().isEmpty()) {
+                forgetGood(skip);
+                synchronized (CACHE) { CACHE.remove(videoId); }      // sonst liefert der Zwischenspeicher genau den Zugang wieder, der abgebrochen ist
+            }
             int[] ord = order(skip);
             StringBuilder all = new StringBuilder();
             Shot weak = null;
@@ -567,7 +575,9 @@ final class NativeAudio {
             // Stufe 0: wie bisher mit Besucherkennung (auf dem Gerät bewiesener Normalweg), die ersten Zugänge gleichzeitig
             final String vd = sessionVd();
             final String potGvs0 = (tokenErzwingen && !vd.isEmpty()) ? mintLimited(vd) : null;
-            final String potPlay0 = (tokenErzwingen && !vd.isEmpty()) ? mintLimited(videoId) : null;
+            // Inhalts-Token nur holen, wenn das Sitzungs-Token da ist: mint() haelt die Klassensperre,
+            // sonst laufen zwei Versuche nacheinander in die Grenze und die Seite wartet umsonst.
+            final String potPlay0 = (potGvs0 != null && !potGvs0.isEmpty()) ? mintLimited(videoId) : null;
             if (tokenErzwingen) {
                 android.util.Log.i("BTPOT", "Erzwungen (403 beim Abspielen): Stufe 0 gleich mit beiden Token (Sitzung "
                         + (potGvs0 == null ? 0 : potGvs0.length()) + ", Inhalt "
@@ -611,7 +621,7 @@ final class NativeAudio {
                         if (!s.note.isEmpty()) { if (all.length() > 0) all.append(" | "); all.append(s.note); }
                     }
                     String potGvs = mintLimited(vd);
-                    String potPlay = mintLimited(videoId);
+                    String potPlay = potGvs.isEmpty() ? "" : mintLimited(videoId);
                     if (!potGvs.isEmpty() || !potPlay.isEmpty()) {
                         android.util.Log.i("BTPOT", "Stufe 2: erneut mit beiden Token (Sitzung " + potGvs.length()
                                 + ", Inhalt " + potPlay.length() + " Zeichen)");
