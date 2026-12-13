@@ -431,7 +431,7 @@ jobs:
 
               static final String HOST = "foxysoxy-tech.github.io";
               static final String SITE = "https://" + HOST + "/";
-              static final String FALLBACK_PAGE = "BraveTube3.27.html";
+              static final String FALLBACK_PAGE = "BraveTube3.31.html";
               static final String API_LIST = "https://api.github.com/repos/foxysoxy-tech/foxysoxy-tech.github.io/contents/";
               static final String ACTION_TOGGLE = "com.foxysoxy.bravetube.TOGGLE";
               static final String ACTION_AUDIO = "com.foxysoxy.bravetube.AUDIO";
@@ -446,6 +446,8 @@ jobs:
               private final Handler ui = new Handler(Looper.getMainLooper());
               private final ExecutorService bg = Executors.newSingleThreadExecutor();
               private final ExecutorService rangeEx = Executors.newFixedThreadPool(4);
+              /** Eigener Thread nur für den Stream-Abruf: eine Bot-Sperre mit Wiederholungen darf state/comments/history nicht blockieren. */
+              private final ExecutorService streamEx = Executors.newSingleThreadExecutor();
               private JavaScriptReplyProxy proxy;
               private boolean playing, audioOnly, inPip, bridgeOk, startScriptOk;
               private boolean pageMini;
@@ -714,7 +716,7 @@ jobs:
                       final String kind = m.optString("kind", "");
                       final String arg = m.optString("arg", "");
                       final String cookie = CookieManager.getInstance().getCookie("https://www.youtube.com");
-                      ("range".equals(kind) ? rangeEx : bg).execute(() -> reply(id, YtFetcher.fetch(kind, arg, cookie)));
+                      ("range".equals(kind) ? rangeEx : "stream".equals(kind) ? streamEx : bg).execute(() -> reply(id, YtFetcher.fetch(kind, arg, cookie)));
                   } catch (Exception ignored) {
                   }
               }
@@ -1443,55 +1445,427 @@ jobs:
                   return h;
               }
 
-              static org.json.JSONObject streamJson(String videoId) {
+              // ---------- Reihenfolge der Zugänge, gestufte Wiederholung bei Bot-Sperre, Zwischenspeicher ----------
+
+              /** Wie viele Zugänge am Anfang gleichzeitig versucht werden (IOS und ANDROID: beide liefern laut Messung alles). */
+              private static final int PAR = 2;
+              /** Wie viele Zugänge bei einer Sperre gestuft wiederholt werden. */
+              private static final int RETRY_MAX = 2;
+              private static final long CACHE_MS = 60L * 60 * 1000;
+              private static final long REASK_MS = 20L * 1000;
+              private static final int CACHE_MAX = 40;
+
+              /** Fertige Antwort je Video: die Adressen gelten laut Diagnose 360 Minuten, wir halten sie 60. */
+              private static final class Entry {
+                  final String json;
+                  final String ua;
+                  final long made;
+                  long served;
+
+                  Entry(String json, String ua, long now) {
+                      this.json = json;
+                      this.ua = ua;
+                      this.made = now;
+                      this.served = now;
+                  }
+              }
+
+              private static final java.util.LinkedHashMap<String, Entry> CACHE = new java.util.LinkedHashMap<>();
+
+              private static Entry cacheGet(String videoId) {
+                  long now = System.currentTimeMillis();
+                  synchronized (CACHE) {
+                      Entry e = CACHE.get(videoId);
+                      if (e == null) return null;
+                      if (now - e.made > CACHE_MS) { CACHE.remove(videoId); return null; }
+                      if (now - e.served < REASK_MS) {
+                          CACHE.remove(videoId);
+                          android.util.Log.i("BTPERF", "erneute Anfrage binnen 20 s: Zwischenspeicher verworfen (" + videoId + ")");
+                          return null;
+                      }
+                      e.served = now;
+                      return e;
+                  }
+              }
+
+              private static void cachePut(String videoId, String json, String ua) {
+                  synchronized (CACHE) {
+                      CACHE.remove(videoId);
+                      CACHE.put(videoId, new Entry(json, ua, System.currentTimeMillis()));
+                      java.util.Iterator<String> it = CACHE.keySet().iterator();
+                      while (CACHE.size() > CACHE_MAX && it.hasNext()) {
+                          it.next();
+                          it.remove();
+                      }
+                  }
+              }
+
+              /** Thread-Vorrat für gleichzeitige Abfragen und Leseproben; nur Hintergrund-Threads, damit die App beenden kann. */
+              private static volatile java.util.concurrent.ExecutorService POOL;
+
+              private static java.util.concurrent.ExecutorService pool() {
+                  java.util.concurrent.ExecutorService p = POOL;
+                  if (p != null) return p;
+                  synchronized (NativeAudio.class) {
+                      if (POOL == null) {
+                          POOL = java.util.concurrent.Executors.newCachedThreadPool(r -> {
+                              Thread t = new Thread(r, "bt-stream");
+                              t.setDaemon(true);
+                              return t;
+                          });
+                      }
+                      return POOL;
+                  }
+              }
+
+              /** Besucherkennung: einmal je Sitzung holen und zwischenspeichern. */
+              private static volatile String sessVd;
+
+              private static String sessionVd() {
+                  String v = sessVd;
+                  if (v != null) return v;
+                  synchronized (NativeAudio.class) {
+                      if (sessVd == null) {
+                          String g = "";
+                          long t0 = System.currentTimeMillis();
+                          try { g = YtFetcher.vd(); } catch (Exception ignored) { }
+                          sessVd = g == null ? "" : g;
+                          android.util.Log.i("BTPOT", "Besucherkennung geholt (" + sessVd.length() + " Zeichen, " + (System.currentTimeMillis() - t0) + " ms)");
+                      }
+                      return sessVd;
+                  }
+              }
+
+              /** PO-Token, höchstens 8 Sekunden warten; das Erzeugen läuft danach weiter und füllt den Token-Vorrat von PoToken für den nächsten Versuch. */
+              private static String mintLimited(final String vd) {
+                  long t0 = System.currentTimeMillis();
+                  try {
+                      java.util.concurrent.Future<String> f = pool().submit(() -> PoToken.mint(vd));
+                      String tok = f.get(8000, java.util.concurrent.TimeUnit.MILLISECONDS);
+                      android.util.Log.i("BTPOT", "PO-Token erzeugt (" + (tok == null ? 0 : tok.length()) + " Zeichen, " + (System.currentTimeMillis() - t0) + " ms)");
+                      return tok == null ? "" : tok;
+                  } catch (java.util.concurrent.TimeoutException e) {
+                      android.util.Log.i("BTPOT", "PO-Token: 8 s überschritten, weiter ohne Token");
+                      return "";
+                  } catch (Exception e) {
+                      android.util.Log.i("BTPOT", "PO-Token fehlgeschlagen: " + e.getMessage());
+                      return "";
+                  }
+              }
+
+              /** Zuletzt erfolgreicher Zugang, damit der nächste Start sofort richtig anfängt. */
+              private static volatile String lastGood;
+
+              private static int lastGoodIdx() {
+                  try {
+                      String n = lastGood;
+                      if (n == null) {
+                          android.content.Context cx = PoToken.ctx;
+                          if (cx == null) return -1;
+                          n = cx.getSharedPreferences("bt", android.content.Context.MODE_PRIVATE).getString("stream_client", "");
+                          lastGood = n;
+                      }
+                      if (n.isEmpty()) return -1;
+                      for (int i = 0; i < CLIENTS.length; i++) if ((CLIENTS[i][0] + " " + CLIENTS[i][1]).equals(n)) return i;
+                  } catch (Exception ignored) { }
+                  return -1;
+              }
+
+              private static void rememberGood(int idx) {
+                  try {
+                      if (idx < 0 || idx >= CLIENTS.length) return;
+                      String n = CLIENTS[idx][0] + " " + CLIENTS[idx][1];
+                      if (n.equals(lastGood)) return;
+                      lastGood = n;
+                      android.content.Context cx = PoToken.ctx;
+                      if (cx != null) cx.getSharedPreferences("bt", android.content.Context.MODE_PRIVATE).edit().putString("stream_client", n).apply();
+                  } catch (Exception ignored) { }
+              }
+
+              /** Grundreihenfolge aus der Diagnose, aber der zuletzt erfolgreiche Zugang zuerst. */
+              private static int[] order() {
+                  int[] base = {1, 0, 2, 3, 4, 5};
+                  int g = lastGoodIdx();
+                  if (g < 0) return base;
+                  int[] o = new int[base.length];
+                  int k = 0;
+                  o[k++] = g;
+                  for (int b : base) if (b != g && k < o.length) o[k++] = b;
+                  return k == o.length ? o : base;
+              }
+
+              /** Bot-Sperre: die Antwort sagt LOGIN_REQUIRED oder UNPLAYABLE, oder der Grundtext spricht von der Bot-Prüfung. */
+              static boolean botBlocked(String raw) {
+                  try {
+                      JSONObject ps = new JSONObject(raw).optJSONObject("playabilityStatus");
+                      if (ps == null) return false;
+                      String s = ps.optString("status", "");
+                      if ("LOGIN_REQUIRED".equals(s) || "UNPLAYABLE".equals(s) || "AGE_VERIFICATION_REQUIRED".equals(s)) return true;
+                      String r = (ps.optString("reason", "") + " " + ps.optString("messages", "")).toLowerCase(java.util.Locale.GERMAN);
+                      return r.contains("bot") || r.contains("melde dich an") || r.contains("anmelden")
+                              || r.contains("sign in") || r.contains("bestätigen") || r.contains("confirm");
+                  } catch (Exception e) {
+                      return false;
+                  }
+              }
+
+              /** Dauerhaft nicht abspielbar (gelöscht, privat, gesperrt, nur für Mitglieder): da hilft keine Wiederholung. */
+              static boolean permanent(String raw) {
+                  try {
+                      JSONObject ps = new JSONObject(raw).optJSONObject("playabilityStatus");
+                      if (ps == null) return false;
+                      String r = (ps.optString("reason", "") + " " + ps.optString("messages", "")).toLowerCase(java.util.Locale.GERMAN);
+                      if (r.trim().isEmpty()) return false;
+                      return r.contains("nicht verfügbar") || r.contains("nicht mehr verfügbar") || r.contains("privat")
+                              || r.contains("private") || r.contains("removed") || r.contains("entfernt")
+                              || r.contains("gelöscht") || r.contains("deleted") || r.contains("terminated")
+                              || r.contains("mitglied") || r.contains("member") || r.contains("kostenpflichtig")
+                              || r.contains("diesem land") || r.contains("your country");
+                  } catch (Exception e) {
+                      return false;
+                  }
+              }
+
+              private static String withPot(String url, String pot) {
+                  if (url == null || url.isEmpty() || pot == null || pot.isEmpty()) return url;
+                  if (url.contains("pot=")) return url;
+                  return url + (url.indexOf('?') < 0 ? "?" : "&") + "pot=" + pot;
+              }
+
+              /** Token an alle Adressen der getrennten Spuren hängen: Bild, Ton, weitere Tonspuren, Qualitätsstufen. */
+              private static void potAd(JSONObject ad, String pot) throws Exception {
+                  if (ad == null || pot == null || pot.isEmpty()) return;
+                  potOne(ad.optJSONObject("v"), pot);
+                  potOne(ad.optJSONObject("a"), pot);
+                  JSONArray au = ad.optJSONArray("auds");
+                  for (int i = 0; au != null && i < au.length(); i++) {
+                      JSONObject t = au.optJSONObject(i);
+                      if (t != null) potOne(t.optJSONObject("f"), pot);
+                  }
+                  JSONArray op = ad.optJSONArray("opts");
+                  for (int i = 0; op != null && i < op.length(); i++) potOne(op.optJSONObject(i), pot);
+              }
+
+              private static void potOne(JSONObject f, String pot) throws Exception {
+                  if (f == null) return;
+                  String u = f.optString("url", "");
+                  if (!u.isEmpty()) f.put("url", withPot(u, pot));
+              }
+
+              /** Eine einzige Leseprobe bei 60 % der Datei, hartes Zeitlimit: false nur bei 403/410, Netzfehler und Zeitüberschreitung gelten als bestanden. */
+              static boolean opensOnce(String url, String ua, long len) {
+                  if (url == null || url.isEmpty()) return true;
+                  if (len <= 0) {
+                      try { len = Long.parseLong(android.net.Uri.parse(url).getQueryParameter("clen")); } catch (Exception e) { len = 8000000L; }
+                  }
+                  long off = len * 60 / 100;
+                  HttpURLConnection h = null;
+                  try {
+                      h = (HttpURLConnection) new URL(url).openConnection();
+                      h.setConnectTimeout(700);
+                      h.setReadTimeout(700);
+                      h.setRequestProperty("User-Agent", ua);
+                      h.setRequestProperty("Range", "bytes=" + off + "-" + (off + 1023));
+                      int code = h.getResponseCode();
+                      return !(code == 403 || code == 410);
+                  } catch (Exception e) {
+                      return true;
+                  } finally {
+                      try { if (h != null) h.disconnect(); } catch (Exception ignored) { }
+                  }
+              }
+
+              /** Bild und Ton gleichzeitig prüfen, zusammen höchstens 700 ms. */
+              private static boolean quickOk(JSONObject ad, final String ua) throws Exception {
+                  final String vu = ad.getJSONObject("v").optString("url", "");
+                  final long vl = ad.getJSONObject("v").optLong("len", 0);
+                  final String au = ad.getJSONObject("a").optString("url", "");
+                  final long al = ad.getJSONObject("a").optLong("len", 0);
+                  java.util.concurrent.Future<Boolean> fv = pool().submit(() -> opensOnce(vu, ua, vl));
+                  java.util.concurrent.Future<Boolean> fa = pool().submit(() -> opensOnce(au, ua, al));
+                  long deadline = System.currentTimeMillis() + 700;
+                  boolean ok = waitOk(fv, deadline) && waitOk(fa, deadline);
+                  fv.cancel(true);
+                  fa.cancel(true);
+                  return ok;
+              }
+
+              private static boolean waitOk(java.util.concurrent.Future<Boolean> f, long deadline) {
+                  try {
+                      long left = deadline - System.currentTimeMillis();
+                      if (left < 1) return true;
+                      Boolean b = f.get(left, java.util.concurrent.TimeUnit.MILLISECONDS);
+                      return b == null || b;
+                  } catch (Exception e) {
+                      return true;
+                  }
+              }
+
+              /** Ergebnis eines Versuchs mit einem Zugang. */
+              private static final class Shot {
+                  int idx = -1;
+                  org.json.JSONObject ans;
+                  org.json.JSONObject weak;
+                  String ua = "";
+                  String note = "";
+                  boolean blocked;
+                  boolean dead;
+              }
+
+              /** Ein Versuch: Abfrage, Auswahl der Spuren, eine kurze Leseprobe. Läuft im Hintergrund-Thread. */
+              private static Shot shoot(String videoId, int idx, String vd, String pot) {
+                  Shot s = new Shot();
+                  s.idx = idx;
+                  String[] c = CLIENTS[idx];
+                  String tag = pot != null && !pot.isEmpty() ? " +Besucherkennung+Token"
+                          : vd != null && !vd.isEmpty() ? " +Besucherkennung" : " ohne Besucherkennung";
+                  try {
+                      long t0 = System.currentTimeMillis();
+                      String raw = post(videoId, c, vd, pot);
+                      long tp = System.currentTimeMillis() - t0;
+                      s.ua = c[3];
+                      String url = pickMuxed(raw);
+                      JSONObject ad = pickAdaptive(raw);
+                      if (url == null && ad == null) {
+                          s.blocked = botBlocked(raw);
+                          s.dead = permanent(raw);
+                          s.note = c[0] + " " + c[1] + tag + ": " + status(raw);
+                          android.util.Log.i("BTPERF", c[0] + tag + " Abfrage " + tp + " ms, keine Adresse: " + s.note);
+                          if (s.blocked) android.util.Log.i("BTPOT", "Sperre bei " + c[0] + " " + c[1] + tag + " (" + s.note + "), dauerhaft=" + s.dead);
+                          return s;
+                      }
+                      url = withPot(url, pot);
+                      potAd(ad, pot);
+                      long t1 = System.currentTimeMillis();
+                      boolean adOk = ad != null && quickOk(ad, c[3]);
+                      boolean muxOk = !adOk && url != null && opensOnce(url, c[3], 0);
+                      long tq = System.currentTimeMillis() - t1;
+                      org.json.JSONObject a = new org.json.JSONObject();
+                      a.put("ok", true);
+                      if (url != null) {
+                          a.put("url", url);
+                          String lu = LocalProxy.register(url, c[3]);
+                          if (lu != null) a.put("local", lu);
+                      }
+                      if (adOk || muxOk) {
+                          if (adOk) a.put("ad", ad);
+                          a.put("client", c[0] + tag + (adOk ? "" : " (nur Bild+Ton in einer Datei)"));
+                          s.ans = a;
+                      } else {
+                          if (ad != null) a.put("ad", ad);
+                          a.put("client", c[0] + tag);
+                          s.weak = a;
+                          s.note = c[0] + " " + c[1] + tag + ": gesperrt (403 weiter hinten)";
+                      }
+                      android.util.Log.i("BTPERF", c[0] + tag + " Abfrage " + tp + " ms, Leseprobe " + tq + " ms, " + (s.ans != null ? "brauchbar" : "403 weiter hinten"));
+                  } catch (Exception e) {
+                      s.note = c[0] + " " + c[1] + tag + ": " + e.getMessage();
+                      android.util.Log.i("BTPERF", c[0] + tag + " Fehler: " + e.getMessage());
+                  }
+                  return s;
+              }
+
+              private static org.json.JSONObject deliver(String videoId, Shot s, long t00, String how, boolean store) throws Exception {
+                  org.json.JSONObject a = s.ans != null ? s.ans : s.weak;
+                  streamUa = s.ua;
+                  if (store) {
+                      rememberGood(s.idx);
+                      cachePut(videoId, a.toString(), s.ua);
+                  }
+                  android.util.Log.i("BTPERF", "Antwort (" + how + ") " + a.optString("client", "?") + " nach " + (System.currentTimeMillis() - t00) + " ms");
+                  return a;
+              }
+
+              static org.json.JSONObject streamJson(String videoId) { return streamJson(videoId, true, false); }
+
+              static org.json.JSONObject streamJson(String videoId, boolean mitSpeicher) { return streamJson(videoId, mitSpeicher, false); }
+
+              /**
+               * mitSpeicher=false: die Diagnose (YtFetcher.potest) soll die frische Abfrage sehen und keine Spuren hinterlassen.
+               * tokenErzwingen=true: die Seite hat beim Abspielen 403 bekommen, obwohl die Leseprobe durchging.
+               * Dann wird gleich in Stufe 0 ein PO-Token geholt und an alle Adressen gehaengt, und das Ergebnis
+               * wandert nicht in den Zwischenspeicher, weil das Token nur begrenzt gilt.
+               */
+              static org.json.JSONObject streamJson(String videoId, boolean mitSpeicher, boolean tokenErzwingen) {
+                  long t00 = System.currentTimeMillis();
                   org.json.JSONObject out = new org.json.JSONObject();
                   try {
                       if (videoId == null || !videoId.matches("^[A-Za-z0-9_-]{11}$")) { out.put("error", "Ungültiges Video"); return out; }
-                      StringBuilder all = new StringBuilder();
-                      org.json.JSONObject fb = null;
-                      String fbUa = "";
-                      String vd = YtFetcher.vd();
-                      for (int ck : new int[]{1, 0, 2, 3, 4, 5}) {
-                          String[] c = CLIENTS[ck];
-                          String last;
-                          try {
-                              String raw = post(videoId, c, vd);
-                              String url = pickMuxed(raw);
-                              JSONObject ad = pickAdaptive(raw);
-                              if (url != null || ad != null) {
-                                  boolean adOk = ad != null
-                                          && opensFar(ad.getJSONObject("v").optString("url", ""), c[3], ad.getJSONObject("v").optLong("len", 0))
-                                          && opensFar(ad.getJSONObject("a").optString("url", ""), c[3], ad.getJSONObject("a").optLong("len", 0));
-                                  boolean muxOk = !adOk && url != null && opensFar(url, c[3], 0);
-                                  if (adOk || muxOk) {
-                                      streamUa = c[3];
-                                      out.put("ok", true);
-                                      if (url != null) { out.put("url", url); String lu = LocalProxy.register(url, c[3]); if (lu != null) out.put("local", lu); }
-                                      if (adOk) out.put("ad", ad);
-                                      out.put("client", c[0] + (adOk ? "" : " (nur Bild+Ton in einer Datei)"));
-                                      return out;
-                                  }
-                                  last = c[0] + " " + c[1] + ": gesperrt (403 weiter hinten)";
-                                  if (fb == null) {
-                                      fb = new org.json.JSONObject();
-                                      fb.put("ok", true);
-                                      if (url != null) fb.put("url", url);
-                                      if (ad != null) fb.put("ad", ad);
-                                      fb.put("client", c[0]);
-                                      fbUa = c[3];
-                                  }
-                                  if (all.length() > 0) all.append(" | ");
-                                  all.append(last);
-                                  continue;
-                              }
-                              last = c[0] + " " + c[1] + ": " + status(raw);
-                          } catch (Exception e) {
-                              last = c[0] + " " + c[1] + ": " + e.getMessage();
+                      if (mitSpeicher && !tokenErzwingen) {
+                          Entry hit = cacheGet(videoId);
+                          if (hit != null) {
+                              streamUa = hit.ua;
+                              android.util.Log.i("BTPERF", "aus dem Zwischenspeicher nach " + (System.currentTimeMillis() - t00) + " ms");
+                              return new org.json.JSONObject(hit.json);
                           }
-                          if (all.length() > 0) all.append(" | ");
-                          all.append(last);
+                      } else {
+                          android.util.Log.i("BTPERF", "Diagnose: Zwischenspeicher übergangen");
                       }
-                      if (fb != null) { streamUa = fbUa; return fb; }
+                      final String vid = videoId;
+                      int[] ord = order();
+                      StringBuilder all = new StringBuilder();
+                      Shot weak = null;
+                      java.util.LinkedHashSet<Integer> again = new java.util.LinkedHashSet<>();
+
+                      // Stufe 0: wie bisher mit Besucherkennung (auf dem Gerät bewiesener Normalweg), die ersten Zugänge gleichzeitig
+                      final String vd = sessionVd();
+                      final String pot0 = (tokenErzwingen && !vd.isEmpty()) ? mintLimited(vd) : null;
+                      if (tokenErzwingen) {
+                          android.util.Log.i("BTPOT", "Erzwungen (403 beim Abspielen): Stufe 0 gleich mit PO-Token ("
+                                  + (pot0 == null ? 0 : pot0.length()) + " Zeichen)");
+                      }
+                      int par = Math.min(PAR, ord.length);
+                      java.util.concurrent.ExecutorCompletionService<Shot> cs = new java.util.concurrent.ExecutorCompletionService<>(pool());
+                      for (int i = 0; i < par; i++) {
+                          final int idx = ord[i];
+                          cs.submit(() -> shoot(vid, idx, vd, pot0));
+                      }
+                      for (int i = 0; i < par; i++) {
+                          Shot s;
+                          try { s = cs.take().get(); } catch (Exception e) { continue; }
+                          if (s.ans != null) return deliver(videoId, s, t00, "gleichzeitig", mitSpeicher);
+                          if (s.weak != null) { if (weak == null) weak = s; again.add(s.idx); }
+                          if (s.blocked && !s.dead) again.add(s.idx);
+                          if (!s.note.isEmpty()) { if (all.length() > 0) all.append(" | "); all.append(s.note); }
+                      }
+                      for (int i = par; i < ord.length; i++) {
+                          Shot s = shoot(videoId, ord[i], vd, pot0);
+                          if (s.ans != null) return deliver(videoId, s, t00, "nacheinander", mitSpeicher);
+                          if (s.weak != null) { if (weak == null) weak = s; again.add(s.idx); }
+                          if (s.blocked && !s.dead) again.add(s.idx);
+                          if (!s.note.isEmpty()) { if (all.length() > 0) all.append(" | "); all.append(s.note); }
+                      }
+
+                      // Stufe 1: dieselben Zugänge nackt (ohne Besucherkennung, ohne Cookies, ohne Token)
+                      // Stufe 2: mit Besucherkennung und PO-Token
+                      java.util.ArrayList<Integer> retry = new java.util.ArrayList<>();
+                      for (int b : ord) if (again.contains(b) && retry.size() < RETRY_MAX) retry.add(b);
+                      if (!retry.isEmpty()) {
+                          if (vd.isEmpty()) {
+                              android.util.Log.i("BTPOT", "Stufe 1 und 2 entfallen: Stufe 0 lief schon ohne Besucherkennung");
+                          } else {
+                              android.util.Log.i("BTPOT", "Stufe 1: " + retry.size() + " Zugang/Zugaenge erneut ohne Besucherkennung");
+                              for (int idx : retry) {
+                                  Shot s = shoot(videoId, idx, null, null);
+                                  if (s.ans != null) return deliver(videoId, s, t00, "Stufe 1 ohne Besucherkennung", mitSpeicher);
+                                  if (s.weak != null) weak = s;
+                                  if (!s.note.isEmpty()) { if (all.length() > 0) all.append(" | "); all.append(s.note); }
+                              }
+                              String pot = mintLimited(vd);
+                              if (!pot.isEmpty()) {
+                                  android.util.Log.i("BTPOT", "Stufe 2: erneut mit PO-Token (" + pot.length() + " Zeichen)");
+                                  for (int idx : retry) {
+                                      Shot s = shoot(videoId, idx, vd, pot);
+                                      if (s.ans != null) return deliver(videoId, s, t00, "Stufe 2 PO-Token", mitSpeicher);
+                                      if (s.weak != null) weak = s;
+                                      if (!s.note.isEmpty()) { if (all.length() > 0) all.append(" | "); all.append(s.note); }
+                                  }
+                              }
+                          }
+                      }
+
+                      if (weak != null) return deliver(videoId, weak, t00, "Notnagel ohne Leseprobe", false);
+                      android.util.Log.i("BTPOT", "Stufe 3: aufgegeben (" + all + ")");
                       out.put("error", all.length() == 0 ? "keine Antwort" : all.toString());
                   } catch (Exception e) {
                       try { out.put("error", String.valueOf(e.getMessage())); } catch (Exception ignored) { }
@@ -3152,7 +3526,17 @@ jobs:
                       switch (kind) {
                           case "home": url = "https://www.youtube.com/"; break;
                           case "more": return fetchMore(arg, cookie);
-                          case "stream": return NativeAudio.streamJson(arg);
+                          case "stream": {
+                              // "ID" wie bisher, "ID|pot" erzwingt das PO-Token (die Seite bekam 403 beim Abspielen)
+                              String svid = arg == null ? "" : arg;
+                              boolean mitToken = false;
+                              int bar = svid.indexOf('|');
+                              if (bar > 0) {
+                                  mitToken = svid.substring(bar + 1).contains("pot");
+                                  svid = svid.substring(0, bar);
+                              }
+                              return mitToken ? NativeAudio.streamJson(svid, false, true) : NativeAudio.streamJson(svid, true);
+                          }
                           case "hls": return NativeAudio.hlsInfo(arg);
                           case "proxy": { JSONObject po = new JSONObject(); po.put("ok", true); po.put("last", StreamProxy.last); po.put("n", StreamProxy.count); return po; }
                           case "range": return rangeFetch(arg);
@@ -3572,7 +3956,7 @@ jobs:
                               sb.append("; Streifen Video: ").append(NativeAudio.farDetail(ad.getJSONObject("v").optString("url"), ua, ad.getJSONObject("v").optLong("len")))
                                 .append("; Ton: ").append(NativeAudio.farDetail(ad.getJSONObject("a").optString("url"), ua, ad.getJSONObject("a").optLong("len")));
                           }
-                          JSONObject sj = NativeAudio.streamJson(videoId);
+                          JSONObject sj = NativeAudio.streamJson(videoId, false);
                           sb.append("; streamJson: ").append(sj.optString("client", sj.optString("error", "?"))).append(sj.has("ad") ? " mit getrennten Spuren" : " ohne getrennte Spuren");
                       } catch (Exception e) { sb.append("; Diagnose Fehler: ").append(e.getMessage()); }
                       JSONObject out = new JSONObject();
