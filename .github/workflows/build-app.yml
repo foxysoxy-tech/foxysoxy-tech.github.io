@@ -431,7 +431,7 @@ jobs:
 
               static final String HOST = "foxysoxy-tech.github.io";
               static final String SITE = "https://" + HOST + "/";
-              static final String FALLBACK_PAGE = "BraveTube3.33.html";
+              static final String FALLBACK_PAGE = "BraveTube3.34.html";
               static final String API_LIST = "https://api.github.com/repos/foxysoxy-tech/foxysoxy-tech.github.io/contents/";
               static final String ACTION_TOGGLE = "com.foxysoxy.bravetube.TOGGLE";
               static final String ACTION_AUDIO = "com.foxysoxy.bravetube.AUDIO";
@@ -1802,6 +1802,8 @@ jobs:
                       org.json.JSONObject a = new org.json.JSONObject();
                       a.put("ok", true);
                       a.put("cid", c[0] + " " + c[1]);
+                      org.json.JSONObject info = infoOf(raw);
+                      if (info != null) a.put("info", info);
                       if (url != null) {
                           a.put("url", url);
                           String lu = LocalProxy.register(url, c[3]);
@@ -1825,8 +1827,35 @@ jobs:
                   return s;
               }
 
+              /** Kanal, Aufrufe und Datum stehen schon in der Player-Antwort: kostet keinen zusaetzlichen Abruf. */
+              private static org.json.JSONObject infoOf(String raw) {
+                  try {
+                      org.json.JSONObject d = new org.json.JSONObject(raw);
+                      org.json.JSONObject det = d.optJSONObject("videoDetails");
+                      org.json.JSONObject mf = d.optJSONObject("microformat");
+                      if (mf != null) mf = mf.optJSONObject("playerMicroformatRenderer");
+                      org.json.JSONObject o = new org.json.JSONObject();
+                      if (det != null) {
+                          if (!det.optString("author", "").isEmpty()) o.put("author", det.optString("author"));
+                          if (!det.optString("channelId", "").isEmpty()) o.put("channelId", det.optString("channelId"));
+                          if (!det.optString("viewCount", "").isEmpty()) o.put("views", det.optString("viewCount"));
+                          if (!det.optString("title", "").isEmpty()) o.put("title", det.optString("title"));
+                      }
+                      if (mf != null) {
+                          String pd = mf.optString("publishDate", "");
+                          if (pd.isEmpty()) pd = mf.optString("uploadDate", "");
+                          if (!pd.isEmpty()) o.put("published", pd);
+                          if (!o.has("views") && !mf.optString("viewCount", "").isEmpty()) o.put("views", mf.optString("viewCount"));
+                      }
+                      return o.length() > 0 ? o : null;
+                  } catch (Exception e) {
+                      return null;
+                  }
+              }
+
               private static org.json.JSONObject deliver(String videoId, Shot s, long t00, String how, boolean store) throws Exception {
                   org.json.JSONObject a = s.ans != null ? s.ans : s.weak;
+                  if (s.ans == null) a.put("weak", true);      // Notnagel: liefert nur den Anfang, weiter hinten 403
                   streamUa = s.ua;
                   if (store) {
                       rememberGood(s.idx);
@@ -4082,6 +4111,18 @@ jobs:
                   res.put("ok", true);
                   String like = firstMatch(raw, "\"likeStatus\":\"(\\w+)\"");
                   if (!like.isEmpty()) res.put("likeStatus", like);
+                  // Anzahl der Likes und Abonnenten fuer die Infozeile. Mehrere Schreibweisen, je nach Oberflaeche,
+                  // die YouTube gerade ausliefert. Was nicht gefunden wird, bleibt leer und die Seite zeigt es nicht an.
+                  String likes = firstMatch(raw, "\"likeCountIfIndifferent\":\\x7B\"content\":\"([^\"]+)\"");
+                  if (likes.isEmpty()) likes = firstMatch(raw, "\"likeCountIfLiked\":\\x7B\"content\":\"([^\"]+)\"");
+                  if (likes.isEmpty()) likes = firstMatch(raw, "\"accessibilityText\":\"([\\d.,\\u00a0 ]+) Mal mit");
+                  if (likes.isEmpty()) likes = firstMatch(raw, "\"likeCount\":\"?([\\d]+)");
+                  if (!likes.isEmpty()) res.put("likes", likes.trim());
+                  String subs = firstMatch(raw, "\"subscriberCountText\":\\x7B\"simpleText\":\"([^\"]+)\"");
+                  if (subs.isEmpty()) subs = firstMatch(raw, "\"subscriberCountText\":[\\s\\S]{0,400}?\"simpleText\":\"([^\"]+)\"");
+                  if (subs.isEmpty()) subs = firstMatch(raw, "\"subscriberCountText\":[\\s\\S]{0,400}?\"text\":\"([^\"]+)\"");
+                  if (!subs.isEmpty()) res.put("subs", subs.trim());
+                  android.util.Log.i("BTPERF", "Infozeile: Likes=" + (likes.isEmpty() ? "-" : likes) + " Abonnenten=" + (subs.isEmpty() ? "-" : subs));
                   Object sb = findFirst(d, "subscribeButtonRenderer", 0);
                   if (sb instanceof JSONObject) {
                       JSONObject sr = (JSONObject) sb;
