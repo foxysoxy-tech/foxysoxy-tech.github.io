@@ -80,16 +80,25 @@ final class YtFetcher {
                 case "home": url = "https://www.youtube.com/"; break;
                 case "more": return fetchMore(arg, cookie);
                 case "stream": {
-                    // "ID" wie bisher, "ID|pot" erzwingt das PO-Token (die Seite bekam 403 beim Abspielen)
+                    // "ID" wie bisher; "ID|pot" erzwingt beide PO-Token (403 beim Abspielen);
+                    // "ID|pot|skip=ANDROID 20.10.38" laesst diesen Zugang aus, weil seine Streams abgebrochen sind.
                     String svid = arg == null ? "" : arg;
                     boolean mitToken = false;
+                    String skip = null;
                     int bar = svid.indexOf('|');
                     if (bar > 0) {
-                        mitToken = svid.substring(bar + 1).contains("pot");
+                        String rest = svid.substring(bar + 1);
                         svid = svid.substring(0, bar);
+                        for (String teil : rest.split("\\|")) {
+                            String t = teil.trim();
+                            if ("pot".equals(t)) mitToken = true;
+                            else if (t.startsWith("skip=")) skip = t.substring(5).trim();
+                        }
                     }
-                    return mitToken ? NativeAudio.streamJson(svid, false, true) : NativeAudio.streamJson(svid, true);
+                    if (mitToken || skip != null) return NativeAudio.streamJson(svid, false, mitToken, skip);
+                    return NativeAudio.streamJson(svid, true);
                 }
+                case "streamok": return NativeAudio.confirmGood(arg);
                 case "hls": return NativeAudio.hlsInfo(arg);
                 case "proxy": { JSONObject po = new JSONObject(); po.put("ok", true); po.put("last", StreamProxy.last); po.put("n", StreamProxy.count); return po; }
                 case "range": return rangeFetch(arg);

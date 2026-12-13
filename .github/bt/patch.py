@@ -20,9 +20,9 @@ for muster,anz in [('static org.json.JSONObject streamJson(String videoId, boole
                    ('private static final int CACHE_MAX = 40;',1),
                    ('static boolean opensOnce(',1),
                    ('static boolean opensFar(',1),
-                   ('shoot(vid, idx, vd, pot0)',1),
-                   ('shoot(videoId, idx, null, null)',1),
-                   ('shoot(videoId, idx, vd, pot)',1),
+                   ('shoot(vid, idx, vd, potPlay0, potGvs0)',1),
+                   ('shoot(videoId, idx, null, null, null)',1),
+                   ('shoot(videoId, idx, vd, potPlay, potGvs)',1),
                    ('mintLimited(vd)',2),
                    ('streamJson(String videoId, boolean mitSpeicher, boolean tokenErzwingen)',1)]:
     assert _n.count(muster)==anz, 'NativeAudio: %r %d Treffer, erwartet %d'%(muster,_n.count(muster),anz)
@@ -55,7 +55,7 @@ if 'isMuxedItag' not in s:
 if 'selfTest(' not in s:
     k='        web.loadUrl(last);\n'
     assert s.count(k)==1, 'Stelle 2 nicht gefunden'
-    s=s.replace(k,'        if (getIntent() != null && getIntent().getStringExtra("testurl") != null) NativeAudio.testUrl = getIntent().getStringExtra("testurl");\n        web.loadUrl(getIntent() != null && getIntent().getStringExtra("selftest") != null ? SITE + "BraveTube3.31.html" : last);\n'+'        if (getIntent() != null && getIntent().getStringExtra("selftest") != null) selfTest(getIntent().getStringExtra("selftest"));\n'+'        if (getIntent() != null && getIntent().getStringExtra("potest") != null) poTestRun(getIntent().getStringExtra("potest"));\n')
+    s=s.replace(k,'        if (getIntent() != null && getIntent().getStringExtra("testurl") != null) NativeAudio.testUrl = getIntent().getStringExtra("testurl");\n        web.loadUrl(getIntent() != null && getIntent().getStringExtra("selftest") != null ? SITE + "BraveTube3.32.html" : last);\n'+'        if (getIntent() != null && getIntent().getStringExtra("selftest") != null) selfTest(getIntent().getStringExtra("selftest"));\n'+'        if (getIntent() != null && getIntent().getStringExtra("potest") != null) poTestRun(getIntent().getStringExtra("potest"));\n')
     i=s.rstrip().rfind('}')
     s=s[:i]+'''
     // Phase 3: echtes YouTube. Prueft, ob ein PO-Token erzeugt werden kann und ob die
@@ -111,7 +111,7 @@ if 'selfTest(' not in s:
                         jsLog("start", "(function(){try{play({id:'" + id + "',title:'selftest'});return 'play ok'}catch(e){return 'play fehler '+e}})()");
                         selfTestProbes();
                     } else if (versuch < 5) {
-                        if (versuch >= 1) web.loadUrl(SITE + "BraveTube3.31.html");
+                        if (versuch >= 1) web.loadUrl(SITE + "BraveTube3.32.html");
                         selfTestStart(id, versuch + 1);
                     } else {
                         android.util.Log.i("BTTEST", "start: Seite nicht geladen");
@@ -139,10 +139,10 @@ wr(p,s)
 p=J+'NativeAudio.java'
 n=rd(p)
 if 'testUrl' not in n:
-    f='    static org.json.JSONObject streamJson(String videoId) { return streamJson(videoId, true, false); }\n'
+    f='    static org.json.JSONObject streamJson(String videoId) { return streamJson(videoId, true, false, null); }\n'
     assert n.count(f)==1, 'Stelle 3a nicht gefunden'
     n=n.replace(f,'    static volatile String testUrl = null;\n\n'+f)
-    k='    static org.json.JSONObject streamJson(String videoId, boolean mitSpeicher, boolean tokenErzwingen) {\n        long t00 = System.currentTimeMillis();\n        org.json.JSONObject out = new org.json.JSONObject();\n        try {\n'
+    k='    static org.json.JSONObject streamJson(String videoId, boolean mitSpeicher, boolean tokenErzwingen, String skip) {\n        long t00 = System.currentTimeMillis();\n        org.json.JSONObject out = new org.json.JSONObject();\n        try {\n'
     assert n.count(k)==1, 'Stelle 3b nicht gefunden'
     n=n.replace(k,k+'            if ("AD".equals(testUrl)) { java.net.HttpURLConnection hc = (java.net.HttpURLConnection) new java.net.URL("https://foxysoxy-tech.github.io/bt-test/ad.json").openConnection(); java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(); java.io.InputStream is = hc.getInputStream(); byte[] bf = new byte[8192]; int rn; while ((rn = is.read(bf)) > 0) bo.write(bf, 0, rn); is.close(); String js = bo.toString("UTF-8").replace("itag=137", "itag=137&pot=t").replace("itag=140", "itag=140&pot=t"); out.put("ok", true); out.put("ad", new org.json.JSONObject(js)); out.put("client", "TEST (getrennte Spuren)"); streamUa = "BraveTube-Test"; return out; }\n            if (testUrl != null) { out.put("ok", true); out.put("url", testUrl); out.put("client", "TEST (nur Bild+Ton in einer Datei)"); streamUa = "BraveTube-Test"; return out; }\n')
     assert n.count('static volatile String testUrl = null;')==1, 'Stelle 3: Feld nicht angelegt'
@@ -190,7 +190,7 @@ for datei,muster,txt,anz in [
     ('MainActivity','getStringExtra("testurl")',ma,2),
     ('MainActivity','getStringExtra("selftest")',ma,3),
     ('MainActivity','getStringExtra("potest")',ma,2),
-    ('MainActivity','SITE + "BraveTube3.31.html"',ma,2),
+    ('MainActivity','SITE + "BraveTube3.32.html"',ma,2),
     ('MainActivity','streamEx',ma,2),
     ('NativeAudio','static volatile String testUrl = null;',na,1),
     ('NativeAudio','if ("AD".equals(testUrl))',na,1),

@@ -270,27 +270,80 @@ final class NativeAudio {
         return -1;
     }
 
+    /** Nur fuer diese Sitzung: der Zugang hat Adressen geliefert. Ob die Wiedergabe damit durchlaeuft, weiss erst die Seite. */
     private static void rememberGood(int idx) {
         try {
             if (idx < 0 || idx >= CLIENTS.length) return;
-            String n = CLIENTS[idx][0] + " " + CLIENTS[idx][1];
-            if (n.equals(lastGood)) return;
-            lastGood = n;
-            android.content.Context cx = PoToken.ctx;
-            if (cx != null) cx.getSharedPreferences("bt", android.content.Context.MODE_PRIVATE).edit().putString("stream_client", n).apply();
+            lastGood = CLIENTS[idx][0] + " " + CLIENTS[idx][1];
         } catch (Exception ignored) { }
     }
 
+    /** Die Seite meldet: mit diesem Zugang laeuft die Wiedergabe wirklich. Erst jetzt dauerhaft merken. */
+    static org.json.JSONObject confirmGood(String cid) {
+        org.json.JSONObject o = new org.json.JSONObject();
+        try {
+            o.put("ok", true);
+            if (cid == null || cid.isEmpty()) return o;
+            String n = cid.trim();
+            if (idxOf(n) < 0) return o;
+            lastGood = n;
+            android.content.Context cx = PoToken.ctx;
+            if (cx != null) cx.getSharedPreferences("bt", android.content.Context.MODE_PRIVATE).edit().putString("stream_client", n).apply();
+            android.util.Log.i("BTPERF", "Zugang bestaetigt: " + n);
+        } catch (Exception ignored) { }
+        return o;
+    }
+
+    /** Die Wiedergabe ist mit diesem Zugang abgebrochen: aus dem Gedaechtnis werfen, damit der naechste Start woanders anfaengt. */
+    private static void forgetGood(String name) {
+        try {
+            if (name == null || name.isEmpty()) return;
+            String g = lastGood;
+            if (g == null) {
+                android.content.Context c0 = PoToken.ctx;
+                g = c0 == null ? "" : c0.getSharedPreferences("bt", android.content.Context.MODE_PRIVATE).getString("stream_client", "");
+            }
+            if (g == null || !matches(g, name)) return;
+            lastGood = "";
+            android.content.Context cx = PoToken.ctx;
+            if (cx != null) cx.getSharedPreferences("bt", android.content.Context.MODE_PRIVATE).edit().remove("stream_client").apply();
+            android.util.Log.i("BTPERF", "Zugang verworfen: " + g);
+        } catch (Exception ignored) { }
+    }
+
+    private static int idxOf(String n) {
+        for (int i = 0; i < CLIENTS.length; i++) if ((CLIENTS[i][0] + " " + CLIENTS[i][1]).equals(n)) return i;
+        return -1;
+    }
+
+    /** "ANDROID" trifft jede Android-Fassung, "ANDROID 20.10.38" nur diese eine. */
+    private static boolean matches(String clientName, String wanted) {
+        if (clientName == null || wanted == null) return false;
+        String w = wanted.trim();
+        if (w.isEmpty()) return false;
+        return clientName.equals(w) || clientName.startsWith(w + " ");
+    }
+
     /** Grundreihenfolge aus der Diagnose, aber der zuletzt erfolgreiche Zugang zuerst. */
-    private static int[] order() {
+    private static int[] order() { return order(null); }
+
+    private static int[] order(String skip) {
         int[] base = {1, 0, 2, 3, 4, 5};
         int g = lastGoodIdx();
-        if (g < 0) return base;
         int[] o = new int[base.length];
         int k = 0;
-        o[k++] = g;
-        for (int b : base) if (b != g && k < o.length) o[k++] = b;
-        return k == o.length ? o : base;
+        if (g >= 0) o[k++] = g;
+        for (int b : base) if ((g < 0 || b != g) && k < o.length) o[k++] = b;
+        int[] pref = k == o.length ? o : base;
+        if (skip == null || skip.trim().isEmpty()) return pref;
+        int[] tmp = new int[pref.length];
+        int m = 0;
+        for (int b : pref) if (!matches(CLIENTS[b][0] + " " + CLIENTS[b][1], skip)) tmp[m++] = b;
+        if (m == 0) return pref;                       // alles ausgeschlossen waere schlechter als nichts
+        int[] res = new int[m];
+        System.arraycopy(tmp, 0, res, 0, m);
+        android.util.Log.i("BTPERF", "Zugang uebersprungen: " + skip + " (" + m + " von " + pref.length + " bleiben)");
+        return res;
     }
 
     /** Bot-Sperre: die Antwort sagt LOGIN_REQUIRED oder UNPLAYABLE, oder der Grundtext spricht von der Bot-Prüfung. */
@@ -412,15 +465,16 @@ final class NativeAudio {
     }
 
     /** Ein Versuch: Abfrage, Auswahl der Spuren, eine kurze Leseprobe. Läuft im Hintergrund-Thread. */
-    private static Shot shoot(String videoId, int idx, String vd, String pot) {
+    /** potPlayer gehoert in die Player-Anfrage (an die Video-ID gebunden), potGvs an die Medienadressen (an die Besucherkennung gebunden). */
+    private static Shot shoot(String videoId, int idx, String vd, String potPlayer, String potGvs) {
         Shot s = new Shot();
         s.idx = idx;
         String[] c = CLIENTS[idx];
-        String tag = pot != null && !pot.isEmpty() ? " +Besucherkennung+Token"
+        String tag = (potPlayer != null && !potPlayer.isEmpty()) || (potGvs != null && !potGvs.isEmpty()) ? " +Besucherkennung+Token"
                 : vd != null && !vd.isEmpty() ? " +Besucherkennung" : " ohne Besucherkennung";
         try {
             long t0 = System.currentTimeMillis();
-            String raw = post(videoId, c, vd, pot);
+            String raw = post(videoId, c, vd, potPlayer);
             long tp = System.currentTimeMillis() - t0;
             s.ua = c[3];
             String url = pickMuxed(raw);
@@ -433,14 +487,15 @@ final class NativeAudio {
                 if (s.blocked) android.util.Log.i("BTPOT", "Sperre bei " + c[0] + " " + c[1] + tag + " (" + s.note + "), dauerhaft=" + s.dead);
                 return s;
             }
-            url = withPot(url, pot);
-            potAd(ad, pot);
+            url = withPot(url, potGvs);
+            potAd(ad, potGvs);
             long t1 = System.currentTimeMillis();
             boolean adOk = ad != null && quickOk(ad, c[3]);
             boolean muxOk = !adOk && url != null && opensOnce(url, c[3], 0);
             long tq = System.currentTimeMillis() - t1;
             org.json.JSONObject a = new org.json.JSONObject();
             a.put("ok", true);
+            a.put("cid", c[0] + " " + c[1]);
             if (url != null) {
                 a.put("url", url);
                 String lu = LocalProxy.register(url, c[3]);
@@ -475,9 +530,9 @@ final class NativeAudio {
         return a;
     }
 
-    static org.json.JSONObject streamJson(String videoId) { return streamJson(videoId, true, false); }
+    static org.json.JSONObject streamJson(String videoId) { return streamJson(videoId, true, false, null); }
 
-    static org.json.JSONObject streamJson(String videoId, boolean mitSpeicher) { return streamJson(videoId, mitSpeicher, false); }
+    static org.json.JSONObject streamJson(String videoId, boolean mitSpeicher) { return streamJson(videoId, mitSpeicher, false, null); }
 
     /**
      * mitSpeicher=false: die Diagnose (YtFetcher.potest) soll die frische Abfrage sehen und keine Spuren hinterlassen.
@@ -485,7 +540,9 @@ final class NativeAudio {
      * Dann wird gleich in Stufe 0 ein PO-Token geholt und an alle Adressen gehaengt, und das Ergebnis
      * wandert nicht in den Zwischenspeicher, weil das Token nur begrenzt gilt.
      */
-    static org.json.JSONObject streamJson(String videoId, boolean mitSpeicher, boolean tokenErzwingen) {
+    static org.json.JSONObject streamJson(String videoId, boolean mitSpeicher, boolean tokenErzwingen) { return streamJson(videoId, mitSpeicher, tokenErzwingen, null); }
+
+    static org.json.JSONObject streamJson(String videoId, boolean mitSpeicher, boolean tokenErzwingen, String skip) {
         long t00 = System.currentTimeMillis();
         org.json.JSONObject out = new org.json.JSONObject();
         try {
@@ -501,23 +558,26 @@ final class NativeAudio {
                 android.util.Log.i("BTPERF", "Diagnose: Zwischenspeicher übergangen");
             }
             final String vid = videoId;
-            int[] ord = order();
+            if (skip != null && !skip.trim().isEmpty()) forgetGood(skip);
+            int[] ord = order(skip);
             StringBuilder all = new StringBuilder();
             Shot weak = null;
             java.util.LinkedHashSet<Integer> again = new java.util.LinkedHashSet<>();
 
             // Stufe 0: wie bisher mit Besucherkennung (auf dem Gerät bewiesener Normalweg), die ersten Zugänge gleichzeitig
             final String vd = sessionVd();
-            final String pot0 = (tokenErzwingen && !vd.isEmpty()) ? mintLimited(vd) : null;
+            final String potGvs0 = (tokenErzwingen && !vd.isEmpty()) ? mintLimited(vd) : null;
+            final String potPlay0 = (tokenErzwingen && !vd.isEmpty()) ? mintLimited(videoId) : null;
             if (tokenErzwingen) {
-                android.util.Log.i("BTPOT", "Erzwungen (403 beim Abspielen): Stufe 0 gleich mit PO-Token ("
-                        + (pot0 == null ? 0 : pot0.length()) + " Zeichen)");
+                android.util.Log.i("BTPOT", "Erzwungen (403 beim Abspielen): Stufe 0 gleich mit beiden Token (Sitzung "
+                        + (potGvs0 == null ? 0 : potGvs0.length()) + ", Inhalt "
+                        + (potPlay0 == null ? 0 : potPlay0.length()) + " Zeichen)");
             }
             int par = Math.min(PAR, ord.length);
             java.util.concurrent.ExecutorCompletionService<Shot> cs = new java.util.concurrent.ExecutorCompletionService<>(pool());
             for (int i = 0; i < par; i++) {
                 final int idx = ord[i];
-                cs.submit(() -> shoot(vid, idx, vd, pot0));
+                cs.submit(() -> shoot(vid, idx, vd, potPlay0, potGvs0));
             }
             for (int i = 0; i < par; i++) {
                 Shot s;
@@ -528,7 +588,7 @@ final class NativeAudio {
                 if (!s.note.isEmpty()) { if (all.length() > 0) all.append(" | "); all.append(s.note); }
             }
             for (int i = par; i < ord.length; i++) {
-                Shot s = shoot(videoId, ord[i], vd, pot0);
+                Shot s = shoot(videoId, ord[i], vd, potPlay0, potGvs0);
                 if (s.ans != null) return deliver(videoId, s, t00, "nacheinander", mitSpeicher);
                 if (s.weak != null) { if (weak == null) weak = s; again.add(s.idx); }
                 if (s.blocked && !s.dead) again.add(s.idx);
@@ -545,16 +605,18 @@ final class NativeAudio {
                 } else {
                     android.util.Log.i("BTPOT", "Stufe 1: " + retry.size() + " Zugang/Zugaenge erneut ohne Besucherkennung");
                     for (int idx : retry) {
-                        Shot s = shoot(videoId, idx, null, null);
+                        Shot s = shoot(videoId, idx, null, null, null);
                         if (s.ans != null) return deliver(videoId, s, t00, "Stufe 1 ohne Besucherkennung", mitSpeicher);
                         if (s.weak != null) weak = s;
                         if (!s.note.isEmpty()) { if (all.length() > 0) all.append(" | "); all.append(s.note); }
                     }
-                    String pot = mintLimited(vd);
-                    if (!pot.isEmpty()) {
-                        android.util.Log.i("BTPOT", "Stufe 2: erneut mit PO-Token (" + pot.length() + " Zeichen)");
+                    String potGvs = mintLimited(vd);
+                    String potPlay = mintLimited(videoId);
+                    if (!potGvs.isEmpty() || !potPlay.isEmpty()) {
+                        android.util.Log.i("BTPOT", "Stufe 2: erneut mit beiden Token (Sitzung " + potGvs.length()
+                                + ", Inhalt " + potPlay.length() + " Zeichen)");
                         for (int idx : retry) {
-                            Shot s = shoot(videoId, idx, vd, pot);
+                            Shot s = shoot(videoId, idx, vd, potPlay, potGvs);
                             if (s.ans != null) return deliver(videoId, s, t00, "Stufe 2 PO-Token", mitSpeicher);
                             if (s.weak != null) weak = s;
                             if (!s.note.isEmpty()) { if (all.length() > 0) all.append(" | "); all.append(s.note); }
