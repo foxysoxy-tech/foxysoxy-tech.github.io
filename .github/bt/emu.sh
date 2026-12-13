@@ -17,11 +17,16 @@ timeout 30 adb shell am force-stop com.foxysoxy.bravetube
 sleep 3
 timeout 30 adb logcat -c
 timeout 30 adb shell am start -n com.foxysoxy.bravetube/.MainActivity --es selftest p3ug4IRm_ic --es testurl AD
-sleep 85
-timeout 90 adb logcat -d -v brief > alllog2.txt
+sleep 120
+timeout 90 adb logcat -b all -d -v brief > alllog2.txt
 grep BTTEST alllog2.txt > bttest2.log
 cat alllog1.txt alllog2.txt > alllog.txt
 echo "Phase 2 fertig: $(wc -l < alllog2.txt) Zeilen"
+echo "============== PHASE 2 (getrennte Spuren) =============="
+cat bttest2.log
+echo "--- letzte App-/WebView-Zeilen aus Phase 2 ---"
+grep -E "BTTEST|BTPOT|chromium|FATAL|AndroidRuntime|bravetube" alllog2.txt | tail -40
+echo "======================================================="
 
 # ---- Phase 3: echtes YouTube (PO-Token und getrennte Spuren) ----
 echo "--- Netz des Laufers ---"
