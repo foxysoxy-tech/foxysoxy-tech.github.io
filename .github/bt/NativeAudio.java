@@ -501,6 +501,8 @@ final class NativeAudio {
             org.json.JSONObject a = new org.json.JSONObject();
             a.put("ok", true);
             a.put("cid", c[0] + " " + c[1]);
+            org.json.JSONObject info = infoOf(raw);
+            if (info != null) a.put("info", info);
             if (url != null) {
                 a.put("url", url);
                 String lu = LocalProxy.register(url, c[3]);
@@ -524,8 +526,35 @@ final class NativeAudio {
         return s;
     }
 
+    /** Kanal, Aufrufe und Datum stehen schon in der Player-Antwort: kostet keinen zusaetzlichen Abruf. */
+    private static org.json.JSONObject infoOf(String raw) {
+        try {
+            org.json.JSONObject d = new org.json.JSONObject(raw);
+            org.json.JSONObject det = d.optJSONObject("videoDetails");
+            org.json.JSONObject mf = d.optJSONObject("microformat");
+            if (mf != null) mf = mf.optJSONObject("playerMicroformatRenderer");
+            org.json.JSONObject o = new org.json.JSONObject();
+            if (det != null) {
+                if (!det.optString("author", "").isEmpty()) o.put("author", det.optString("author"));
+                if (!det.optString("channelId", "").isEmpty()) o.put("channelId", det.optString("channelId"));
+                if (!det.optString("viewCount", "").isEmpty()) o.put("views", det.optString("viewCount"));
+                if (!det.optString("title", "").isEmpty()) o.put("title", det.optString("title"));
+            }
+            if (mf != null) {
+                String pd = mf.optString("publishDate", "");
+                if (pd.isEmpty()) pd = mf.optString("uploadDate", "");
+                if (!pd.isEmpty()) o.put("published", pd);
+                if (!o.has("views") && !mf.optString("viewCount", "").isEmpty()) o.put("views", mf.optString("viewCount"));
+            }
+            return o.length() > 0 ? o : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private static org.json.JSONObject deliver(String videoId, Shot s, long t00, String how, boolean store) throws Exception {
         org.json.JSONObject a = s.ans != null ? s.ans : s.weak;
+        if (s.ans == null) a.put("weak", true);      // Notnagel: liefert nur den Anfang, weiter hinten 403
         streamUa = s.ua;
         if (store) {
             rememberGood(s.idx);

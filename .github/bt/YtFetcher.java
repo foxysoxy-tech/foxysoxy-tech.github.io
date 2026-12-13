@@ -563,6 +563,18 @@ final class YtFetcher {
         res.put("ok", true);
         String like = firstMatch(raw, "\"likeStatus\":\"(\\w+)\"");
         if (!like.isEmpty()) res.put("likeStatus", like);
+        // Anzahl der Likes und Abonnenten fuer die Infozeile. Mehrere Schreibweisen, je nach Oberflaeche,
+        // die YouTube gerade ausliefert. Was nicht gefunden wird, bleibt leer und die Seite zeigt es nicht an.
+        String likes = firstMatch(raw, "\"likeCountIfIndifferent\":\\x7B\"content\":\"([^\"]+)\"");
+        if (likes.isEmpty()) likes = firstMatch(raw, "\"likeCountIfLiked\":\\x7B\"content\":\"([^\"]+)\"");
+        if (likes.isEmpty()) likes = firstMatch(raw, "\"accessibilityText\":\"([\\d.,\\u00a0 ]+) Mal mit");
+        if (likes.isEmpty()) likes = firstMatch(raw, "\"likeCount\":\"?([\\d]+)");
+        if (!likes.isEmpty()) res.put("likes", likes.trim());
+        String subs = firstMatch(raw, "\"subscriberCountText\":\\x7B\"simpleText\":\"([^\"]+)\"");
+        if (subs.isEmpty()) subs = firstMatch(raw, "\"subscriberCountText\":[\\s\\S]{0,400}?\"simpleText\":\"([^\"]+)\"");
+        if (subs.isEmpty()) subs = firstMatch(raw, "\"subscriberCountText\":[\\s\\S]{0,400}?\"text\":\"([^\"]+)\"");
+        if (!subs.isEmpty()) res.put("subs", subs.trim());
+        android.util.Log.i("BTPERF", "Infozeile: Likes=" + (likes.isEmpty() ? "-" : likes) + " Abonnenten=" + (subs.isEmpty() ? "-" : subs));
         Object sb = findFirst(d, "subscribeButtonRenderer", 0);
         if (sb instanceof JSONObject) {
             JSONObject sr = (JSONObject) sb;
