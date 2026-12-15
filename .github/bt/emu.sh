@@ -29,7 +29,7 @@ echo "Phase 2 fertig: $(wc -l < alllog2.txt) Zeilen"
 echo "============== PHASE 2 (getrennte Spuren) =============="
 cat bttest2.log
 echo "--- letzte App-/WebView-Zeilen aus Phase 2 ---"
-grep -E "BTTEST|BTPOT|chromium|FATAL|AndroidRuntime|bravetube" alllog2.txt | tail -40
+grep -E "BTTEST|BTPOT|BTPERF|Testzweig|FATAL|AndroidRuntime" alllog2.txt | tail -50
 echo "======================================================="
 
 # ---- Phase 3: echtes YouTube (PO-Token und getrennte Spuren) ----
