@@ -23,7 +23,7 @@ for muster,anz in [('static org.json.JSONObject streamJson(String videoId, boole
                    ('shoot(vid, idx, vd, potPlay0, potGvs0)',1),
                    ('shoot(videoId, idx, null, null, null)',1),
                    ('shoot(videoId, idx, vd, potPlay, potGvs)',1),
-                   ('mintLimited(vd)',2),
+                   ('mintLimited(vd)',3),
                    ('streamJson(String videoId, boolean mitSpeicher, boolean tokenErzwingen)',1)]:
     assert _n.count(muster)==anz, 'NativeAudio: %r %d Treffer, erwartet %d'%(muster,_n.count(muster),anz)
 assert _n.count('android.util.Log.i("BTPOT"')>=5, 'NativeAudio: zu wenige BTPOT-Meldungen'
@@ -55,7 +55,7 @@ if 'isMuxedItag' not in s:
 if 'selfTest(' not in s:
     k='        web.loadUrl(last);\n'
     assert s.count(k)==1, 'Stelle 2 nicht gefunden'
-    s=s.replace(k,'        if (getIntent() != null && getIntent().getStringExtra("testurl") != null) NativeAudio.testUrl = getIntent().getStringExtra("testurl");\n        web.loadUrl(getIntent() != null && getIntent().getStringExtra("selftest") != null ? SITE + "BraveTube3.34.html" : last);\n'+'        if (getIntent() != null && getIntent().getStringExtra("selftest") != null) selfTest(getIntent().getStringExtra("selftest"));\n'+'        if (getIntent() != null && getIntent().getStringExtra("potest") != null) poTestRun(getIntent().getStringExtra("potest"));\n')
+    s=s.replace(k,'        if (getIntent() != null && getIntent().getStringExtra("testurl") != null) NativeAudio.testUrl = getIntent().getStringExtra("testurl");\n        web.loadUrl(getIntent() != null && getIntent().getStringExtra("selftest") != null ? SITE + "BraveTube3.35.html" : last);\n'+'        if (getIntent() != null && getIntent().getStringExtra("selftest") != null) selfTest(getIntent().getStringExtra("selftest"));\n'+'        if (getIntent() != null && getIntent().getStringExtra("potest") != null) poTestRun(getIntent().getStringExtra("potest"));\n')
     i=s.rstrip().rfind('}')
     s=s[:i]+'''
     // Phase 3: echtes YouTube. Prueft, ob ein PO-Token erzeugt werden kann und ob die
@@ -111,7 +111,7 @@ if 'selfTest(' not in s:
                         jsLog("start", "(function(){try{play({id:'" + id + "',title:'selftest'});return 'play ok'}catch(e){return 'play fehler '+e}})()");
                         selfTestProbes();
                     } else if (versuch < 5) {
-                        if (versuch >= 1) web.loadUrl(SITE + "BraveTube3.34.html");
+                        if (versuch >= 1) web.loadUrl(SITE + "BraveTube3.35.html");
                         selfTestStart(id, versuch + 1);
                     } else {
                         android.util.Log.i("BTTEST", "start: Seite nicht geladen");
@@ -190,13 +190,13 @@ for datei,muster,txt,anz in [
     ('MainActivity','getStringExtra("testurl")',ma,2),
     ('MainActivity','getStringExtra("selftest")',ma,3),
     ('MainActivity','getStringExtra("potest")',ma,2),
-    ('MainActivity','SITE + "BraveTube3.34.html"',ma,2),
+    ('MainActivity','SITE + "BraveTube3.35.html"',ma,2),
     ('MainActivity','streamEx',ma,2),
     ('NativeAudio','static volatile String testUrl = null;',na,1),
     ('NativeAudio','if ("AD".equals(testUrl))',na,1),
     ('NativeAudio','streamJson(String videoId, boolean mitSpeicher)',na,1),
     ('NativeAudio','private static final int PAR = 2;',na,1),
-    ('NativeAudio','mintLimited(vd)',na,2),
+    ('NativeAudio','mintLimited(vd)',na,3),
     ('StreamProxy','url = testMap(url);',sp,3),
     ('StreamProxy','static String testMap(String url) {',sp,1),
     ('YtFetcher','url = StreamProxy.testMap(url);',yf,1),

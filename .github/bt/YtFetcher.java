@@ -99,6 +99,7 @@ final class YtFetcher {
                     return NativeAudio.streamJson(svid, true);
                 }
                 case "streamok": return NativeAudio.confirmGood(arg);
+                case "matrix": return NativeAudio.matrixJson(arg);
                 case "hls": return NativeAudio.hlsInfo(arg);
                 case "proxy": { JSONObject po = new JSONObject(); po.put("ok", true); po.put("last", StreamProxy.last); po.put("n", StreamProxy.count); return po; }
                 case "range": return rangeFetch(arg);

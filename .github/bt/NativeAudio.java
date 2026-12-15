@@ -535,6 +535,80 @@ final class NativeAudio {
         return s;
     }
 
+    /**
+     * Diagnose: alle Zugaenge nacheinander durchmessen. Fuer jeden werden die Adressen geholt und
+     * nativ an drei Stellen gelesen (Anfang, Mitte, Ende). Nur so laesst sich sehen, welcher Zugang
+     * eine Datei wirklich ganz ausliefert - im Browser blockt CORS diese Messung.
+     */
+    static org.json.JSONObject matrixJson(String videoId) {
+        org.json.JSONObject out = new org.json.JSONObject();
+        org.json.JSONArray arr = new org.json.JSONArray();
+        try {
+            String vd = sessionVd();
+            String potGvs = vd.isEmpty() ? "" : mintLimited(vd);
+            String potPlay = potGvs.isEmpty() ? "" : mintLimited(videoId);
+            out.put("token", potGvs.length() + "/" + potPlay.length() + " Zeichen");
+            for (String[] c : CLIENTS) {
+                org.json.JSONObject row = new org.json.JSONObject();
+                row.put("client", c[0] + " " + c[1]);
+                long t0 = System.currentTimeMillis();
+                try {
+                    String raw = post(videoId, c, vd, potPlay);
+                    row.put("ms", System.currentTimeMillis() - t0);
+                    row.put("status", status(raw));
+                    JSONObject ad = pickAdaptive(raw);
+                    String url = withPot(pickMuxed(raw), potGvs);
+                    potAd(ad, potGvs);
+                    if (ad != null) {
+                        JSONObject v = ad.optJSONObject("v"), a2 = ad.optJSONObject("a");
+                        if (v != null) {
+                            row.put("hoehe", v.optInt("h", 0));
+                            row.put("itag", v.optInt("itag", 0));
+                            row.put("bild", probeUrl(v.optString("url", ""), c[3], v.optLong("len", 0)));
+                        }
+                        if (a2 != null) row.put("ton", probeUrl(a2.optString("url", ""), c[3], a2.optLong("len", 0)));
+                    }
+                    if (url != null) row.put("einzeln", probeUrl(url, c[3], 0));
+                    if (ad == null && url == null) row.put("hinweis", "keine Adresse");
+                } catch (Exception e) {
+                    row.put("fehler", String.valueOf(e.getMessage()));
+                }
+                arr.put(row);
+            }
+            out.put("ok", true);
+            out.put("zugaenge", arr);
+        } catch (Exception e) {
+            try { out.put("error", String.valueOf(e.getMessage())); out.put("zugaenge", arr); } catch (Exception ignored) { }
+        }
+        return out;
+    }
+
+    private static String probeUrl(String u, String ua, long len) {
+        if (u == null || u.isEmpty()) return "keine Adresse";
+        if (len <= 0) {
+            try { len = Long.parseLong(android.net.Uri.parse(u).getQueryParameter("clen")); } catch (Exception e) { len = 0; }
+        }
+        String mitte = len > 4096 ? String.valueOf(code(u, ua, len / 2)) : "-";
+        String ende = len > 8192 ? String.valueOf(code(u, ua, len - 2048)) : "-";
+        return "Anfang " + code(u, ua, 0) + " · Mitte " + mitte + " · Ende " + ende;
+    }
+
+    private static String code(String u, String ua, long off) {
+        HttpURLConnection h = null;
+        try {
+            h = (HttpURLConnection) new URL(u).openConnection();
+            h.setConnectTimeout(5000);
+            h.setReadTimeout(5000);
+            h.setRequestProperty("User-Agent", ua);
+            h.setRequestProperty("Range", "bytes=" + off + "-" + (off + 1023));
+            return String.valueOf(h.getResponseCode());
+        } catch (Exception e) {
+            return "Fehler";
+        } finally {
+            try { if (h != null) h.disconnect(); } catch (Exception ignored) { }
+        }
+    }
+
     /** Kanal, Aufrufe und Datum stehen schon in der Player-Antwort: kostet keinen zusaetzlichen Abruf. */
     private static org.json.JSONObject infoOf(String raw) {
         try {
