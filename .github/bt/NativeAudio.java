@@ -410,8 +410,9 @@ final class NativeAudio {
     }
 
     /** Eine einzige Leseprobe bei 60 % der Datei, hartes Zeitlimit: false nur bei 403/410, Netzfehler und Zeitüberschreitung gelten als bestanden. */
-    static boolean opensOnce(String url, String ua, long len) {
-        if (url == null || url.isEmpty()) return true;
+    /** 1 = liefert, 0 = abgelehnt (403/410), -1 = unbewiesen (keine Antwort in der Zeit). */
+    static int opensOnce(String url, String ua, long len) {
+        if (url == null || url.isEmpty()) return 1;
         if (len <= 0) {
             try { len = Long.parseLong(android.net.Uri.parse(url).getQueryParameter("clen")); } catch (Exception e) { len = 8000000L; }
         }
@@ -419,42 +420,46 @@ final class NativeAudio {
         HttpURLConnection h = null;
         try {
             h = (HttpURLConnection) new URL(url).openConnection();
-            h.setConnectTimeout(700);
-            h.setReadTimeout(700);
+            h.setConnectTimeout(PROBE_MS);
+            h.setReadTimeout(PROBE_MS);
             h.setRequestProperty("User-Agent", ua);
             h.setRequestProperty("Range", "bytes=" + off + "-" + (off + 1023));
             int code = h.getResponseCode();
-            return !(code == 403 || code == 410);
+            return (code == 403 || code == 410) ? 0 : 1;
         } catch (Exception e) {
-            return true;
+            return -1;                                   // Zeitgrenze oder Netzfehler: nichts bewiesen
         } finally {
             try { if (h != null) h.disconnect(); } catch (Exception ignored) { }
         }
     }
 
-    /** Bild und Ton gleichzeitig prüfen, zusammen höchstens 700 ms. */
-    private static boolean quickOk(JSONObject ad, final String ua) throws Exception {
+    static final int PROBE_MS = 1500;   // 700 ms war auf dem Handy regelmaessig zu knapp
+
+    /** Bild und Ton gleichzeitig prüfen. 1 = beides liefert, 0 = eines abgelehnt, -1 = unbewiesen. */
+    private static int quickOk(JSONObject ad, final String ua) throws Exception {
         final String vu = ad.getJSONObject("v").optString("url", "");
         final long vl = ad.getJSONObject("v").optLong("len", 0);
         final String au = ad.getJSONObject("a").optString("url", "");
         final long al = ad.getJSONObject("a").optLong("len", 0);
-        java.util.concurrent.Future<Boolean> fv = pool().submit(() -> opensOnce(vu, ua, vl));
-        java.util.concurrent.Future<Boolean> fa = pool().submit(() -> opensOnce(au, ua, al));
-        long deadline = System.currentTimeMillis() + 700;
-        boolean ok = waitOk(fv, deadline) && waitOk(fa, deadline);
+        java.util.concurrent.Future<Integer> fv = pool().submit(() -> opensOnce(vu, ua, vl));
+        java.util.concurrent.Future<Integer> fa = pool().submit(() -> opensOnce(au, ua, al));
+        long deadline = System.currentTimeMillis() + PROBE_MS + 200;
+        int rv = waitOk(fv, deadline), ra = waitOk(fa, deadline);
         fv.cancel(true);
         fa.cancel(true);
-        return ok;
+        if (rv == 0 || ra == 0) return 0;
+        if (rv < 0 || ra < 0) return -1;
+        return 1;
     }
 
-    private static boolean waitOk(java.util.concurrent.Future<Boolean> f, long deadline) {
+    private static int waitOk(java.util.concurrent.Future<Integer> f, long deadline) {
         try {
             long left = deadline - System.currentTimeMillis();
-            if (left < 1) return true;
-            Boolean b = f.get(left, java.util.concurrent.TimeUnit.MILLISECONDS);
-            return b == null || b;
+            if (left < 1) return -1;
+            Integer b = f.get(left, java.util.concurrent.TimeUnit.MILLISECONDS);
+            return b == null ? -1 : b;
         } catch (Exception e) {
-            return true;
+            return -1;
         }
     }
 
@@ -495,8 +500,10 @@ final class NativeAudio {
             url = withPot(url, potGvs);
             potAd(ad, potGvs);
             long t1 = System.currentTimeMillis();
-            boolean adOk = ad != null && quickOk(ad, c[3]);
-            boolean muxOk = !adOk && url != null && opensOnce(url, c[3], 0);
+            int adR = ad != null ? quickOk(ad, c[3]) : 0;
+            int muxR = (adR == 1 || url == null) ? 0 : opensOnce(url, c[3], 0);
+            boolean adOk = adR == 1, muxOk = muxR == 1;
+            boolean unbewiesen = adR < 0 || muxR < 0;
             long tq = System.currentTimeMillis() - t1;
             org.json.JSONObject a = new org.json.JSONObject();
             a.put("ok", true);
@@ -516,7 +523,9 @@ final class NativeAudio {
                 if (ad != null) a.put("ad", ad);
                 a.put("client", c[0] + tag);
                 s.weak = a;
-                s.note = c[0] + " " + c[1] + tag + ": gesperrt (403 weiter hinten)";
+                s.note = c[0] + " " + c[1] + tag + (unbewiesen
+                        ? ": Leseprobe ohne Antwort, unbewiesen"
+                        : ": gesperrt (403 weiter hinten)");
             }
             android.util.Log.i("BTPERF", c[0] + tag + " Abfrage " + tp + " ms, Leseprobe " + tq + " ms, " + (s.ans != null ? "brauchbar" : "403 weiter hinten"));
         } catch (Exception e) {

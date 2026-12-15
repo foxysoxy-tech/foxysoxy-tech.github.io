@@ -18,7 +18,7 @@ _n=rd(J+'NativeAudio.java')
 for muster,anz in [('static org.json.JSONObject streamJson(String videoId, boolean mitSpeicher) {',1),
                    ('private static final int PAR = 2;',1),
                    ('private static final int CACHE_MAX = 40;',1),
-                   ('static boolean opensOnce(',1),
+                   ('static int opensOnce(',1),
                    ('static boolean opensFar(',1),
                    ('shoot(vid, idx, vd, potPlay0, potGvs0)',1),
                    ('shoot(videoId, idx, null, null, null)',1),
