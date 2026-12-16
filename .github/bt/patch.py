@@ -55,7 +55,7 @@ if 'isMuxedItag' not in s:
 if 'selfTest(' not in s:
     k='        web.loadUrl(last);\n'
     assert s.count(k)==1, 'Stelle 2 nicht gefunden'
-    s=s.replace(k,'        if (getIntent() != null && getIntent().getStringExtra("testurl") != null) NativeAudio.testUrl = getIntent().getStringExtra("testurl");\n        web.loadUrl(getIntent() != null && getIntent().getStringExtra("selftest") != null ? SITE + "BraveTube3.35.html" : last);\n'+'        if (getIntent() != null && getIntent().getStringExtra("selftest") != null) selfTest(getIntent().getStringExtra("selftest"));\n'+'        if (getIntent() != null && getIntent().getStringExtra("potest") != null) poTestRun(getIntent().getStringExtra("potest"));\n')
+    s=s.replace(k,'        if (getIntent() != null && getIntent().getStringExtra("testurl") != null) NativeAudio.testUrl = getIntent().getStringExtra("testurl");\n        web.loadUrl(getIntent() != null && getIntent().getStringExtra("selftest") != null ? SITE + "BraveTube3.36.html" : last);\n'+'        if (getIntent() != null && getIntent().getStringExtra("selftest") != null) selfTest(getIntent().getStringExtra("selftest"));\n'+'        if (getIntent() != null && getIntent().getStringExtra("potest") != null) poTestRun(getIntent().getStringExtra("potest"));\n')
     i=s.rstrip().rfind('}')
     s=s[:i]+'''
     // Phase 3: echtes YouTube. Prueft, ob ein PO-Token erzeugt werden kann und ob die
@@ -108,10 +108,10 @@ if 'selfTest(' not in s:
                 r -> {
                     android.util.Log.i("BTTEST", "bereit" + versuch + ": " + r);
                     if (r != null && r.contains("bereit")) {
-                        jsLog("start", "(function(){try{play({id:'" + id + "',title:'selftest'});return 'play ok'}catch(e){return 'play fehler '+e}})()");
+                        jsLog("start", "(function(){try{S.weg='eigen';store.set('bt_set',S);play({id:'" + id + "',title:'selftest'});return 'play ok (eigener Player erzwungen)'}catch(e){return 'play fehler '+e}})()");
                         selfTestProbes();
                     } else if (versuch < 5) {
-                        if (versuch >= 1) web.loadUrl(SITE + "BraveTube3.35.html");
+                        if (versuch >= 1) web.loadUrl(SITE + "BraveTube3.36.html");
                         selfTestStart(id, versuch + 1);
                     } else {
                         android.util.Log.i("BTTEST", "start: Seite nicht geladen");
@@ -190,7 +190,7 @@ for datei,muster,txt,anz in [
     ('MainActivity','getStringExtra("testurl")',ma,2),
     ('MainActivity','getStringExtra("selftest")',ma,3),
     ('MainActivity','getStringExtra("potest")',ma,2),
-    ('MainActivity','SITE + "BraveTube3.35.html"',ma,2),
+    ('MainActivity','SITE + "BraveTube3.36.html"',ma,2),
     ('MainActivity','streamEx',ma,2),
     ('NativeAudio','static volatile String testUrl = null;',na,1),
     ('NativeAudio','if ("AD".equals(testUrl))',na,1),

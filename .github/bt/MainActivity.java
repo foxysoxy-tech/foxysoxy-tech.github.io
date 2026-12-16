@@ -64,7 +64,7 @@ public class MainActivity extends Activity {
 
     static final String HOST = "foxysoxy-tech.github.io";
     static final String SITE = "https://" + HOST + "/";
-    static final String FALLBACK_PAGE = "BraveTube3.35.html";
+    static final String FALLBACK_PAGE = "BraveTube3.36.html";
     static final String API_LIST = "https://api.github.com/repos/foxysoxy-tech/foxysoxy-tech.github.io/contents/";
     static final String ACTION_TOGGLE = "com.foxysoxy.bravetube.TOGGLE";
     static final String ACTION_AUDIO = "com.foxysoxy.bravetube.AUDIO";
@@ -186,8 +186,11 @@ public class MainActivity extends Activity {
 
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
-        // Damit der eingebettete Player das angemeldete Konto sieht und Videos im YouTube-Verlauf landen.
-        cm.setAcceptThirdPartyCookies(web, true);
+        // Der eingebettete Player soll das Konto NICHT sehen: dann spielt YouTube ihn wie bei Telegram
+        // ohne Werbung aus. Die Anmeldung liegt stattdessen im App-Speicher und wird nur fuer die
+        // nativen Abrufe benutzt (Verlauf, Likes, Abos). Siehe uebernehmeAnmeldung().
+        cm.setAcceptThirdPartyCookies(web, false);
+        uebernehmeAnmeldung();
 
         HashSet<String> site = new HashSet<>(Arrays.asList("https://" + HOST));
         HashSet<String> yt = new HashSet<>(Arrays.asList("https://*.youtube.com", "https://*.youtube-nocookie.com"));
@@ -348,9 +351,60 @@ public class MainActivity extends Activity {
             final int id = m.getInt("id");
             final String kind = m.optString("kind", "");
             final String arg = m.optString("arg", "");
-            final String cookie = CookieManager.getInstance().getCookie("https://www.youtube.com");
+            final String cookie = kontoCookie();
             ("range".equals(kind) ? rangeEx : "stream".equals(kind) ? streamEx : bg).execute(() -> reply(id, YtFetcher.fetch(kind, arg, cookie)));
         } catch (Exception ignored) {
+        }
+    }
+
+    /** Die Anmeldung, mit der die nativen Abrufe laufen: erst der App-Speicher, sonst die Webansicht. */
+    String kontoCookie() {
+        try {
+            String gespeichert = getSharedPreferences("bt", MODE_PRIVATE).getString("yt_cookie", "");
+            if (gespeichert != null && gespeichert.contains("SAPISID=")) return gespeichert;
+        } catch (Exception ignored) { }
+        try {
+            return CookieManager.getInstance().getCookie("https://www.youtube.com");
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Holt eine frische Anmeldung aus der Webansicht in den App-Speicher und raeumt die
+     * YouTube-Cookies aus der Webansicht. Nur wenn das Speichern geklappt hat, wird geraeumt -
+     * sonst waere die Anmeldung weg.
+     */
+    void uebernehmeAnmeldung() {
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            String ck = cm.getCookie("https://www.youtube.com");
+            if (ck != null && ck.contains("SAPISID=")) {
+                getSharedPreferences("bt", MODE_PRIVATE).edit()
+                        .putString("yt_cookie", ck)
+                        .putLong("yt_cookie_ts", System.currentTimeMillis()).apply();
+                android.util.Log.i("BTPERF", "Anmeldung uebernommen (" + ck.length() + " Zeichen)");
+            }
+            if (kontoCookie() == null || !kontoCookie().contains("SAPISID=")) return;   // nichts zu raeumen
+            for (String dom : new String[]{"https://www.youtube.com", "https://youtube.com", "https://m.youtube.com",
+                    "https://accounts.google.com", "https://www.google.com", "https://youtube-nocookie.com"}) {
+                String c = cm.getCookie(dom);
+                if (c == null) continue;
+                for (String teil : c.split(";")) {
+                    int gl = teil.indexOf('=');
+                    if (gl <= 0) continue;
+                    String name = teil.substring(0, gl).trim();
+                    if (name.isEmpty()) continue;
+                    String host = android.net.Uri.parse(dom).getHost();
+                    String basis = host != null && host.startsWith("www.") ? host.substring(4) : host;
+                    cm.setCookie(dom, name + "=; Max-Age=0; path=/");
+                    if (basis != null) cm.setCookie(dom, name + "=; Max-Age=0; path=/; domain=." + basis);
+                }
+            }
+            cm.flush();
+            android.util.Log.i("BTPERF", "Webansicht ohne Anmeldung: Player laeuft anonym");
+        } catch (Exception e) {
+            android.util.Log.i("BTPERF", "Anmeldung uebernehmen fehlgeschlagen: " + e);
         }
     }
 
@@ -403,6 +457,7 @@ public class MainActivity extends Activity {
                 try {
                     CookieManager.getInstance().removeAllCookies(null);
                     CookieManager.getInstance().flush();
+                    getSharedPreferences("bt", MODE_PRIVATE).edit().remove("yt_cookie").remove("yt_cookie_ts").apply();
                 } catch (Exception ignored) { }
                 sendEvent("login", false);
                 break;
@@ -893,6 +948,7 @@ public class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_LOGIN) {
             CookieManager.getInstance().flush();
+            uebernehmeAnmeldung();          // frische Anmeldung sichern und die Webansicht wieder anonym machen
             sendEvent("login", resultCode == RESULT_OK);
         }
     }
