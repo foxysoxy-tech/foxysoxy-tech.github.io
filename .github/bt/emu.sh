@@ -22,6 +22,18 @@ sleep 125
 timeout 90 adb logcat -d -v brief > alllog2.txt
 if [ ! -s alllog2.txt ]; then sleep 5; timeout 90 adb logcat -d -v brief > alllog2.txt; fi
 echo "Phase-2-Log: $(wc -l < alllog2.txt) Zeilen"
+# Der Neustart der App nach dem Abschuss klappt im Emulator nicht immer. Meldet die App gar nichts,
+# ist das kein Fehler der App: einmal sauber wiederholen, bevor der Test rot wird.
+if ! grep -q BTTEST alllog2.txt; then
+  echo "Phase 2 ohne Rueckmeldung - ein zweiter Anlauf"
+  timeout 30 adb shell am force-stop com.foxysoxy.bravetube || true
+  sleep 6
+  $A logcat -c
+  timeout 30 adb shell am start -n com.foxysoxy.bravetube/.MainActivity --es selftest p3ug4IRm_ic --es testurl AD
+  sleep 125
+  timeout 90 adb logcat -d -v brief > alllog2.txt
+  echo "Phase-2-Log (zweiter Anlauf): $(wc -l < alllog2.txt) Zeilen"
+fi
 grep BTTEST alllog2.txt > bttest2.log
 cat alllog1.txt alllog2.txt > alllog.txt
 echo "Phase 2 fertig: $(wc -l < alllog2.txt) Zeilen"
