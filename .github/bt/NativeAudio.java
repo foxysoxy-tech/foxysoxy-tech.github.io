@@ -555,7 +555,7 @@ final class NativeAudio {
                 try {
                     String raw = post(videoId, c, vd, potPlay);
                     row.put("ms", System.currentTimeMillis() - t0);
-                    row.put("status", status(raw));
+                    row.put("status", statusKurz(raw));
                     JSONObject ad = pickAdaptive(raw);
                     String url = withPot(pickMuxed(raw), potGvs);
                     potAd(ad, potGvs);
@@ -917,6 +917,12 @@ final class NativeAudio {
             throw new Exception("HTTP " + code + (why.trim().isEmpty() ? "" : " " + why.trim().replaceAll("\\s+", " ")));
         }
         return YtFetcher.readAll(h.getInputStream());
+    }
+
+    /** Fuer die Zugangs-Matrix: "OK" oder der Grund, warum nicht. */
+    static String statusKurz(String raw) {
+        String s = status(raw);
+        return "keine Audio-Adresse".equals(s) ? "OK" : s;
     }
 
     static String status(String raw) {
