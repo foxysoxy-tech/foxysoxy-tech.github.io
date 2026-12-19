@@ -431,7 +431,7 @@ jobs:
 
               static final String HOST = "foxysoxy-tech.github.io";
               static final String SITE = "https://" + HOST + "/";
-              static final String FALLBACK_PAGE = "BraveTube3.36.html";
+              static final String FALLBACK_PAGE = "BraveTube3.37.html";
               static final String API_LIST = "https://api.github.com/repos/foxysoxy-tech/foxysoxy-tech.github.io/contents/";
               static final String ACTION_TOGGLE = "com.foxysoxy.bravetube.TOGGLE";
               static final String ACTION_AUDIO = "com.foxysoxy.bravetube.AUDIO";
@@ -1912,7 +1912,7 @@ jobs:
                           try {
                               String raw = post(videoId, c, vd, potPlay);
                               row.put("ms", System.currentTimeMillis() - t0);
-                              row.put("status", status(raw));
+                              row.put("status", statusKurz(raw));
                               JSONObject ad = pickAdaptive(raw);
                               String url = withPot(pickMuxed(raw), potGvs);
                               potAd(ad, potGvs);
@@ -2274,6 +2274,12 @@ jobs:
                       throw new Exception("HTTP " + code + (why.trim().isEmpty() ? "" : " " + why.trim().replaceAll("\\s+", " ")));
                   }
                   return YtFetcher.readAll(h.getInputStream());
+              }
+
+              /** Fuer die Zugangs-Matrix: "OK" oder der Grund, warum nicht. */
+              static String statusKurz(String raw) {
+                  String s = status(raw);
+                  return "keine Audio-Adresse".equals(s) ? "OK" : s;
               }
 
               static String status(String raw) {
