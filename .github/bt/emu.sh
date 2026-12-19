@@ -18,11 +18,10 @@ timeout 30 adb shell am force-stop com.foxysoxy.bravetube
 sleep 3
 timeout 30 adb logcat -c
 timeout 30 adb shell am start -n com.foxysoxy.bravetube/.MainActivity --es selftest p3ug4IRm_ic --es testurl AD
-( timeout 150 adb logcat -v brief > alllog2.txt ) &
-LOG2=$!
 sleep 125
-kill $LOG2 2>/dev/null; wait $LOG2 2>/dev/null
-[ -s alllog2.txt ] || timeout 90 adb logcat -d -v brief > alllog2.txt
+timeout 90 adb logcat -d -v brief > alllog2.txt
+if [ ! -s alllog2.txt ]; then sleep 5; timeout 90 adb logcat -d -v brief > alllog2.txt; fi
+echo "Phase-2-Log: $(wc -l < alllog2.txt) Zeilen"
 grep BTTEST alllog2.txt > bttest2.log
 cat alllog1.txt alllog2.txt > alllog.txt
 echo "Phase 2 fertig: $(wc -l < alllog2.txt) Zeilen"
@@ -41,11 +40,9 @@ timeout 30 adb shell am force-stop com.foxysoxy.bravetube
 sleep 3
 timeout 30 adb logcat -c
 timeout 30 adb shell am start -n com.foxysoxy.bravetube/.MainActivity --es potest p3ug4IRm_ic
-( timeout 200 adb logcat -v brief > alllog3.txt ) &
-LOG3=$!
 sleep 175
-kill $LOG3 2>/dev/null; wait $LOG3 2>/dev/null
-[ -s alllog3.txt ] || timeout 90 adb logcat -d -v brief > alllog3.txt
+timeout 90 adb logcat -d -v brief > alllog3.txt
+if [ ! -s alllog3.txt ]; then sleep 5; timeout 90 adb logcat -d -v brief > alllog3.txt; fi
 grep BTPOT alllog3.txt > btpot.log
 echo "Phase 3 fertig: $(wc -l < btpot.log) BTPOT-Zeilen"
 echo "=================== PO-TOKEN-TEST ==================="
